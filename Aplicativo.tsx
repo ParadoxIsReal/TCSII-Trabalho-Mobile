@@ -1,5 +1,4 @@
 import {StatusBar} from 'expo-status-bar';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {NotificationResponse} from 'expo-notifications/build/Notifications.types';
 import {SchedulableTriggerInputTypes} from 'expo-notifications/build/Notifications.types';
 import {
@@ -11,28 +10,39 @@ import {getPermissionsAsync, requestPermissionsAsync} from 'expo-notifications/b
 import {setNotificationHandler} from 'expo-notifications/build/NotificationsHandler';
 import {scheduleNotificationAsync} from 'expo-notifications/build/scheduleNotificationAsync';
 import {cancelScheduledNotificationAsync} from 'expo-notifications/build/cancelScheduledNotificationAsync';
-import {createContext, useContext, useEffect, useRef, useState} from 'react';
-import type {Dispatch, SetStateAction} from 'react';
-import {backupAppDataToSupabase, getSupabaseClient, restoreAppDataFromSupabase} from './src/services/supabaseBackup';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {ProvedorDadosAplicativo, useDadosAplicativo} from './codigo-fonte/funcionalidades/dados-aplicativo/ProvedorDadosAplicativo';
+import type {Atividade, Recurso} from './codigo-fonte/funcionalidades/dados-aplicativo/tipos';
+import {formatarDuracao} from './codigo-fonte/funcionalidades/atividades/formatarDuracao';
+import {
+  enviarDadosBackupAoSupabase,
+  obterClienteSupabase,
+  restaurarDadosBackupDoSupabase,
+} from './codigo-fonte/servicos/backupSupabase';
 import {createNavigationContainerRef, NavigationContainer} from '@react-navigation/native';
 import {createNativeStackNavigator, NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {Alert,Animated,AppState,FlatList,KeyboardAvoidingView,Modal,  Platform,Pressable,PanResponder,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
-import React from 'react';
 
 // ==================== Navegação e tipos ====================
-type Screen = 'home' | 'tutorials' | 'setup' | 'tracking';
+// Nomes das quatro áreas acessíveis pela navegação principal.
+type TelaAplicativo = 'home' | 'tutorials' | 'setup' | 'tracking';
 
 // Tipagem das rotas: permite ao TypeScript validar nomes de telas e parâmetros de navegação.
-type RootStackParamList = {
+// Contrato de parâmetros das rotas: evita navegar para uma tela com dados incompatíveis.
+type ParametrosDasRotas = {
   home: undefined;
   tutorials: undefined;
   setup: undefined;
   tracking: {idAtividade?: string} | undefined;
 };
 
-const Stack = createNativeStackNavigator<RootStackParamList>();
-const referenciaNavegacao = createNavigationContainerRef<RootStackParamList>();
+const NavegadorRotas = createNativeStackNavigator<ParametrosDasRotas>();
+const referenciaNavegacao = createNavigationContainerRef<ParametrosDasRotas>();
+
+function obterHorarioAtual(): number {
+  return Date.now();
+}
 
 // ===== Configuração para exibir notificações locais com o app aberto =====
 setNotificationHandler({
@@ -45,13 +55,13 @@ setNotificationHandler({
 });
 
 // Cartões da tela inicial: altere título, descrição, etapa e símbolo aqui.
-const actions: Array<{
-  screen: Exclude<Screen, 'home'>;
+const acoesTelaInicial: {
+  screen: Exclude<TelaAplicativo, 'home'>;
   eyebrow: string;
   titulo: string;
   description: string;
   icon: string;
-}> = [
+}[] = [
   {
     screen: 'tutorials',
     eyebrow: 'PRIMEIROS PASSOS',
@@ -75,202 +85,24 @@ const actions: Array<{
   },
 ];
 
-// Tipos das entidades usadas nos formulários e listas.
-type Resource = {
-  id: string;
-  icon: string;
-  name: string;
-  quantity: string;
-  category: string;
-};
-
-type Activity = {
-  id: string;
-  name: string;
-  category: string;
-  resources: Array<{ name: string; required: number }>;
-  tempoConstrucaoSegundos: number;
-  terminaConstrucaoEm?: number;
-  idNotificacao?: string;
-};
-
-type AtividadePersistidaLegada = Partial<Activity> & Pick<Activity, 'name' | 'category' | 'resources'> & {
-  activityId?: unknown;
-  constructionTimeSeconds?: unknown;
-  constructionEndsAt?: unknown;
-  notificationId?: unknown;
-};
-
-// ===== Formatação do tempo de construção =====
-const formatarDuracao = (totalSegundos: number) => {
-  const horas = Math.floor(totalSegundos / 3600);
-  const minutos = Math.floor((totalSegundos % 3600) / 60);
-  const segundos = totalSegundos % 60;
-  return [horas, minutos, segundos].map((parte) => String(parte).padStart(2, '0')).join(':');
-};
-
-// ==================== Dados iniciais para testes ====================
-// Categorias e estoques de exemplo; Madeira existe nas duas categorias para testar o vínculo correto.
-const categoriasIniciais = [['Fazenda', 'Aventura']];
-const recursosIniciais: Resource[] = [
-  { id: 'teste-1', icon: '*', name: 'Madeira', quantity: 'x18', category: 'Fazenda' },
-  { id: 'teste-2', icon: '#', name: 'Ferro', quantity: 'x5', category: 'Fazenda' },
-  { id: 'teste-3', icon: '+', name: 'Pedra', quantity: 'x0', category: 'Fazenda' },
-  { id: 'teste-4', icon: '*', name: 'Madeira', quantity: 'x3', category: 'Aventura' },
-  { id: 'teste-5', icon: '%', name: 'Cristal', quantity: 'x7', category: 'Aventura' },
-];
-
-// Dados do domínio persistidos entre execuções; estado de interface fica fora deste tipo.
-type AppData = {
-  categoryPages: string[][];
-  resources: Resource[];
-  activities: Activity[];
-};
-
-type AppDataContextValue = AppData & {
-  setCategoryPages: Dispatch<SetStateAction<string[][]>>;
-  setResources: Dispatch<SetStateAction<Resource[]>>;
-  setActivities: Dispatch<SetStateAction<Activity[]>>;
-};
-
-// Uma única chave mantém categorias, recursos e atividades sincronizados.
-const APP_DATA_STORAGE_KEY = 'farm-helper-app-data';
-const AppDataContext = createContext<AppDataContextValue | null>(null);
-
-// Mantém os dados compartilhados entre as rotas e centraliza leitura e gravação local.
-function AppDataProvider({children}: {children: React.ReactNode}) {
-  const [categoryPages, setCategoryPages] = useState<string[][]>(categoriasIniciais);
-  const [resources, setResources] = useState<Resource[]>(recursosIniciais);
-  const [activities, setActivities] = useState<Activity[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  useEffect(() => {
-    // Evita atualizar o estado depois que o provider for desmontado durante a leitura.
-    let isMounted = true;
-
-    const loadData = async () => {
-      try {
-        const savedData = await AsyncStorage.getItem(APP_DATA_STORAGE_KEY);
-
-        if (savedData !== null) {
-          // Usa os dados disponíveis e mantém os exemplos para campos ausentes ou inválidos.
-          const parsedData = JSON.parse(savedData) as Partial<AppData>;
-
-          if (Array.isArray(parsedData.categoryPages)) {
-            setCategoryPages(parsedData.categoryPages);
-          }
-          if (Array.isArray(parsedData.resources)) {
-            setResources(parsedData.resources);
-          }
-          if (Array.isArray(parsedData.activities)) {
-            // Migra campos antigos em inglês para o formato atual sem perder construções em andamento.
-            setActivities(parsedData.activities.map((atividade, indice) => {
-              const atividadeLegada = atividade as AtividadePersistidaLegada;
-              const tempoSalvo = atividadeLegada.tempoConstrucaoSegundos
-                ?? atividadeLegada.constructionTimeSeconds;
-              const fimConstrucaoSalvo = atividadeLegada.terminaConstrucaoEm
-                ?? atividadeLegada.constructionEndsAt;
-              const idNotificacaoSalvo = atividadeLegada.idNotificacao
-                ?? atividadeLegada.notificationId;
-
-              return {
-                id: typeof atividadeLegada.id === 'string' && atividadeLegada.id.length > 0
-                  ? atividadeLegada.id
-                  : `legacy-${indice}-${atividadeLegada.name}`,
-                name: atividadeLegada.name,
-                category: atividadeLegada.category,
-                resources: atividadeLegada.resources,
-                tempoConstrucaoSegundos: typeof tempoSalvo === 'number'
-                  && Number.isSafeInteger(tempoSalvo)
-                  && tempoSalvo >= 0
-                  ? tempoSalvo
-                  : 0,
-                terminaConstrucaoEm: typeof fimConstrucaoSalvo === 'number'
-                  && Number.isSafeInteger(fimConstrucaoSalvo)
-                  ? fimConstrucaoSalvo
-                  : undefined,
-                idNotificacao: typeof idNotificacaoSalvo === 'string'
-                  ? idNotificacaoSalvo
-                  : undefined,
-              };
-            }));
-          }
-        }
-      } catch (error) {
-        console.warn('Não foi possível carregar os dados salvos.', error);
-      } finally {
-        if (isMounted) {
-          setIsLoaded(true);
-        }
-      }
-    };
-
-    loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    // Aguarda a hidratação para não sobrescrever dados salvos com os valores iniciais.
-    if (!isLoaded) {
-      return;
-    }
-
-    // Persiste somente listas e categorias, não formulários ou seleções temporárias.
-    const appData: AppData = {categoryPages, resources, activities};
-    AsyncStorage.setItem(APP_DATA_STORAGE_KEY, JSON.stringify(appData)).catch((error) => {
-      console.warn('Não foi possível salvar os dados.', error);
-    });
-  }, [activities, categoryPages, isLoaded, resources]);
-
-  // Não monta a navegação até terminar a leitura do armazenamento local.
-  if (!isLoaded) {
-    return null;
-  }
-
-  return (
-    <AppDataContext.Provider value={{
-      categoryPages,
-      resources,
-      activities,
-      setCategoryPages,
-      setResources,
-      setActivities,
-    }}>
-      {children}
-    </AppDataContext.Provider>
-  );
-}
-
-// Expõe os dados compartilhados para as telas dentro do provider.
-function useAppData() {
-  const appData = useContext(AppDataContext);
-
-  if (appData === null) {
-    throw new Error('useAppData deve ser usado dentro de AppDataProvider.');
-  }
-
-  return appData;
-}
-
 // ==================== Navegador principal ====================
-export default function App() {
+// Componente raiz: controla sessão, notificações e montagem da navegação.
+export default function Aplicativo() {
   const [navegacaoPronta, setNavegacaoPronta] = useState(false);
   const [idAtividadePendente, setIdAtividadePendente] = useState<string | null>(null);
 
   // Mantém a renovação do JWT ativa em primeiro plano e pausa ao sair do app.
   useEffect(() => {
-    const client = getSupabaseClient();
-    if (client === null) {
+    const cliente = obterClienteSupabase();
+    if (cliente === null) {
       return undefined;
     }
 
     const atualizarSessao = (state: string | null | undefined) => {
       if (state === 'active') {
-        client.auth.startAutoRefresh();
+        cliente.auth.startAutoRefresh();
       } else {
-        client.auth.stopAutoRefresh();
+        cliente.auth.stopAutoRefresh();
       }
     };
     const inscricaoAppState = AppState.addEventListener('change', atualizarSessao);
@@ -278,7 +110,7 @@ export default function App() {
 
     return () => {
       inscricaoAppState.remove();
-      client.auth.stopAutoRefresh();
+      cliente.auth.stopAutoRefresh();
     };
   }, []);
 
@@ -315,53 +147,56 @@ export default function App() {
     }
 
     referenciaNavegacao.navigate('tracking', {idAtividade: idAtividadePendente});
+    // Limpa o identificador para permitir abrir novamente a mesma atividade por notificação.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIdAtividadePendente(null);
   }, [navegacaoPronta, idAtividadePendente]);
 
   return (
-    <AppDataProvider>
+    <ProvedorDadosAplicativo>
       <SafeAreaProvider>
         <NavigationContainer ref={referenciaNavegacao} onReady={() => setNavegacaoPronta(true)}>
-          <Stack.Navigator initialRouteName="home" screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="home">
-              {(props) => <AppContent screen="home" navigation={props.navigation} />}
-            </Stack.Screen>
-            <Stack.Screen name="tutorials">
-              {(props) => <AppContent screen="tutorials" navigation={props.navigation} />}
-            </Stack.Screen>
-            <Stack.Screen name="setup">
-              {(props) => <AppContent screen="setup" navigation={props.navigation} />}
-            </Stack.Screen>
-            <Stack.Screen name="tracking">
+          <NavegadorRotas.Navigator initialRouteName="home" screenOptions={{ headerShown: false }}>
+            <NavegadorRotas.Screen name="home">
+              {(props) => <ConteudoAplicativo screen="home" navigation={props.navigation} />}
+            </NavegadorRotas.Screen>
+            <NavegadorRotas.Screen name="tutorials">
+              {(props) => <ConteudoAplicativo screen="tutorials" navigation={props.navigation} />}
+            </NavegadorRotas.Screen>
+            <NavegadorRotas.Screen name="setup">
+              {(props) => <ConteudoAplicativo screen="setup" navigation={props.navigation} />}
+            </NavegadorRotas.Screen>
+            <NavegadorRotas.Screen name="tracking">
               {(props) => (
-                <AppContent
+                <ConteudoAplicativo
                   screen="tracking"
                   idAtividade={props.route.params?.idAtividade}
                   navigation={props.navigation}
                 />
               )}
-            </Stack.Screen>
-          </Stack.Navigator>
+            </NavegadorRotas.Screen>
+          </NavegadorRotas.Navigator>
         </NavigationContainer>
       </SafeAreaProvider>
-    </AppDataProvider>
+    </ProvedorDadosAplicativo>
   );
 }
 
 // Dados compartilhados pelo botão de backup/restauração nas duas telas.
-type SupabaseBackupData = {
+// Dados enviados ao Supabase e recebidos ao restaurar o backup.
+type DadosBackupSupabase = {
   categoryPages: string[][];
-  resources: Resource[];
-  activities: Activity[];
+  resources: Recurso[];
+  activities: Atividade[];
 };
 
-// Reúne as ações remotas e apresenta o resultado ao lado dos botões.
-function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRestore: (data: SupabaseBackupData) => void}) {
+// Botão compartilhado pelas telas: envia ou restaura o estado remoto.
+function BotaoBackupSupabase({data, onRestore}: {data: DadosBackupSupabase; onRestore: (data: DadosBackupSupabase) => void}) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'restoring' | 'success' | 'error' | 'empty'>('idle');
   const [message, setMessage] = useState('');
 
   // Envia o estado completo do app para o registro do usuário atual.
-  const saveBackup = async () => {
+  const salvarBackup = async () => {
     if (status === 'loading' || status === 'restoring') {
       return;
     }
@@ -380,7 +215,7 @@ function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRe
     setMessage('Enviando backup...');
 
     try {
-      await backupAppDataToSupabase(data);
+      await enviarDadosBackupAoSupabase(data);
       setStatus('success');
       setMessage('Backup salvo no Supabase.');
     } catch (error) {
@@ -390,7 +225,7 @@ function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRe
   };
 
   // Busca o registro e aplica seus dados somente depois da confirmação.
-  const restoreBackup = async () => {
+  const restaurarBackup = async () => {
     if (status === 'loading' || status === 'restoring') {
       return;
     }
@@ -399,7 +234,7 @@ function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRe
     setMessage('Buscando backup...');
 
     try {
-      const backup = await restoreAppDataFromSupabase();
+      const backup = await restaurarDadosBackupDoSupabase();
       if (backup === null) {
         setStatus('empty');
         setMessage('Não há backup salvo para esta instalação.');
@@ -416,37 +251,37 @@ function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRe
   };
 
   // A confirmação evita substituir dados locais por um toque acidental.
-  const confirmRestore = () => {
+  const confirmarRestauracao = () => {
     Alert.alert(
       'Restaurar backup?',
       'Os dados locais serão substituídos pelos dados do backup. Esta ação não pode ser desfeita.',
       [
         {text: 'Cancelar', style: 'cancel'},
-        {text: 'Restaurar', style: 'destructive', onPress: () => { void restoreBackup(); }},
+        {text: 'Restaurar', style: 'destructive', onPress: () => { void restaurarBackup(); }},
       ],
     );
   };
 
-  const busy = status === 'loading' || status === 'restoring';
+  const operacaoEmAndamento = status === 'loading' || status === 'restoring';
 
   return (
     <View style={styles.areaBackup}>
       <View style={styles.acoesBackup}>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{disabled: busy}}
-          disabled={busy}
-          onPress={saveBackup}
-          style={({pressed}) => [styles.botaoBackup, busy && styles.botaoBackupCarregando, pressed && styles.botaoPressionado]}
+          accessibilityState={{disabled: operacaoEmAndamento}}
+          disabled={operacaoEmAndamento}
+          onPress={salvarBackup}
+          style={({pressed}) => [styles.botaoBackup, operacaoEmAndamento && styles.botaoBackupCarregando, pressed && styles.botaoPressionado]}
         >
           <Text style={styles.textoBotaoBackup}>Fazer backup</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{disabled: busy}}
-          disabled={busy}
-          onPress={confirmRestore}
-          style={({pressed}) => [styles.botaoBackup, busy && styles.botaoBackupCarregando, pressed && styles.botaoPressionado]}
+          accessibilityState={{disabled: operacaoEmAndamento}}
+          disabled={operacaoEmAndamento}
+          onPress={confirmarRestauracao}
+          style={({pressed}) => [styles.botaoBackup, operacaoEmAndamento && styles.botaoBackupCarregando, pressed && styles.botaoPressionado]}
         >
           <Text style={styles.textoBotaoBackup}>Restaurar backup</Text>
         </Pressable>
@@ -465,14 +300,15 @@ function SupabaseBackupButton({data, onRestore}: {data: SupabaseBackupData; onRe
 }
 
 // ==================== Estado, regras e telas ====================
-function AppContent({
+// Conteúdo compartilhado das telas: mantém regras locais e apresenta a UI correspondente.
+function ConteudoAplicativo({
   screen,
   idAtividade,
   navigation,
 }: {
-  screen: Screen;
+  screen: TelaAplicativo;
   idAtividade?: string;
-  navigation: NativeStackNavigationProp<RootStackParamList>;
+  navigation: NativeStackNavigationProp<ParametrosDasRotas>;
 }) {
   // ===== Estado da tela Categorias e recursos =====
   // Listas persistidas são compartilhadas; seleção, paginação e valores dos modais são locais.
@@ -483,10 +319,10 @@ function AppContent({
     setResources,
     activities,
     setActivities,
-  } = useAppData();
+  } = useDadosAplicativo();
 
   // Atualiza o contexto; o provider persiste as listas restauradas no AsyncStorage.
-  const aplicarBackupRestaurado = (backup: SupabaseBackupData) => {
+  const aplicarBackupRestaurado = (backup: DadosBackupSupabase) => {
     setCategoryPages(backup.categoryPages);
     setResources(backup.resources);
     setActivities(backup.activities);
@@ -507,12 +343,12 @@ function AppContent({
 
   // ===== Estado da tela Atividades =====
   // Lista, detalhe aberto, expansão do estoque e campos de criação/adição.
-  const [activityDetails, setActivityDetails] = useState<Activity | null>(null);
+  const [activityDetails, setActivityDetails] = useState<Atividade | null>(null);
   // Campos e relógio usados pelo cadastro e acompanhamento das construções.
   const [horasConstrucao, setHorasConstrucao] = useState('');
   const [minutosConstrucao, setMinutosConstrucao] = useState('');
   const [segundosConstrucao, setSegundosConstrucao] = useState('');
-  const [horarioAtual, setHorarioAtual] = useState(Date.now());
+  const [horarioAtual, setHorarioAtual] = useState(obterHorarioAtual);
   const [expandedInventoryResourceId, setExpandedInventoryResourceId] = useState<string | null>(null);
   const [acquiredQuantity, setAcquiredQuantity] = useState('');
   const [activityModalVisible, setActivityModalVisible] = useState(false);
@@ -522,7 +358,7 @@ function AppContent({
   const [activityResourceName, setActivityResourceName] = useState('');
   const [activityResourceQuantity, setActivityResourceQuantity] = useState('');
   const [activityResourceDropdownOpen, setActivityResourceDropdownOpen] = useState(false);
-  const [selectedActivityResources, setSelectedActivityResources] = useState<Activity['resources']>([]);
+  const [selectedActivityResources, setSelectedActivityResources] = useState<Atividade['resources']>([]);
   const [feedback, setFeedback] = useState<{ mensagem: string; tipo: 'sucesso' | 'cancelado' } | null>(null);
   const [categoryBoxWidth, setCategoryBoxWidth] = useState(0);
   const idsAtividadesIniciando = useRef(new Set<string>());
@@ -531,10 +367,13 @@ function AppContent({
   const categoryPagesRef = useRef(categoryPages);
   const categoryBoxWidthRef = useRef(categoryBoxWidth);
   // Animated.Value mantém a posição do trilho animado entre atualizações da tela.
-  const categoryTrackX = useRef(new Animated.Value(0)).current;
-  categoryPageRef.current = categoryPage;
-  categoryPagesRef.current = categoryPages;
-  categoryBoxWidthRef.current = categoryBoxWidth;
+  const [categoryTrackX] = useState(() => new Animated.Value(0));
+
+  useLayoutEffect(() => {
+    categoryPageRef.current = categoryPage;
+    categoryPagesRef.current = categoryPages;
+    categoryBoxWidthRef.current = categoryBoxWidth;
+  }, [categoryBoxWidth, categoryPage, categoryPages]);
 
   // ===== Aviso temporário e medidas da paginação =====
   useEffect(() => {
@@ -554,6 +393,8 @@ function AppContent({
 
     const atividade = activities.find((item) => item.id === idAtividade);
     if (atividade !== undefined) {
+      // Aplica o destino solicitado pela notificação depois que a rota é montada.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActivityDetails(atividade);
       setExpandedInventoryResourceId(null);
       setAcquiredQuantity('');
@@ -568,24 +409,24 @@ function AppContent({
     }
 
     const hasRunningConstruction = activities.some((activity) => (
-      activity.terminaConstrucaoEm !== undefined && activity.terminaConstrucaoEm > Date.now()
+      activity.terminaConstrucaoEm !== undefined && activity.terminaConstrucaoEm > obterHorarioAtual()
     ));
     if (!hasRunningConstruction) {
       return undefined;
     }
 
-    const timer = setInterval(() => setHorarioAtual(Date.now()), 1000);
+    const timer = setInterval(() => setHorarioAtual(obterHorarioAtual()), 1000);
     return () => clearInterval(timer);
   }, [activities, screen]);
 
   // ===== Modal de categoria: abrir, fechar, criar e renomear =====
-  const openCategoryModal = (mode: 'add' | 'edit') => {
+  const abrirModalCategoria = (modo: 'add' | 'edit') => {
     setEntryModalTab('category');
-    setCategoryModalMode(mode);
-    setCategoryName(mode === 'edit' && selectedCategory !== null ? selectedCategory : '');
+    setCategoryModalMode(modo);
+    setCategoryName(modo === 'edit' && selectedCategory !== null ? selectedCategory : '');
     setEntryModalVisible(true);
   };
-  const closeCategoryModal = (mostrarFeedback = true) => {
+  const fecharModalCategoria = (mostrarFeedback = true) => {
     setEntryModalVisible(false);
     setCategoryName('');
 
@@ -593,7 +434,7 @@ function AppContent({
       setFeedback({ mensagem: 'Operação cancelada', tipo: 'cancelado' });
     }
   };
-  const saveCategory = () => {
+  const salvarCategoria = () => {
     const trimmedName = categoryName.trim();
 
     if (trimmedName.length === 0) {
@@ -641,10 +482,10 @@ function AppContent({
 
         return updatedPages;
       });
-      animateToCategoryPage(nextPage);
+      animarParaPaginaCategoria(nextPage);
     }
 
-    closeCategoryModal(false);
+    fecharModalCategoria(false);
     setFeedback({
       mensagem: categoryModalMode === 'edit'
         ? 'Categoria alterada com sucesso'
@@ -653,7 +494,7 @@ function AppContent({
     });
   };
   // ===== Exclusão em cascata de categoria e dados dependentes =====
-  const deleteCategory = () => {
+  const excluirCategoria = () => {
     if (selectedCategory === null) {
       return;
     }
@@ -680,7 +521,7 @@ function AppContent({
     setFeedback({ mensagem: 'Categoria e conteúdos associados excluídos', tipo: 'sucesso' });
   };
   // ===== Exclusão de recursos e atividades que dependem deles =====
-  const deleteResources = (resourcesToDelete: Resource[]) => {
+  const excluirRecursos = (resourcesToDelete: Recurso[]) => {
     if (resourcesToDelete.length === 0) {
       return;
     }
@@ -699,8 +540,8 @@ function AppContent({
       !activity.resources.some((resource) => resourceKeysToDelete.has(`${activity.category}\u0000${resource.name}`))
     )));
   };
-  const deleteResource = (resource: Resource) => {
-    deleteResources([resource]);
+  const excluirRecurso = (recurso: Recurso) => {
+    excluirRecursos([recurso]);
     setFeedback({ mensagem: 'Recurso e atividades associadas excluídos', tipo: 'sucesso' });
   };
   // ===== Limpeza dos recursos visíveis com confirmação =====
@@ -714,13 +555,13 @@ function AppContent({
   // Executa a exclusão somente depois da confirmação explícita.
   const confirmarLimpezaListaRecursos = () => {
     setConfirmacaoLimpezaRecursosVisivel(false);
-    deleteResources(visibleResources);
+    excluirRecursos(visibleResources);
     setFeedback({ mensagem: 'Recursos visíveis e atividades associadas excluídos', tipo: 'sucesso' });
   };
   // ===== Modal de recurso: preencher campos para criar ou editar =====
-  const openResourceModal = (mode: 'add' | 'edit', resource?: Resource) => {
+  const abrirModalRecurso = (modo: 'add' | 'edit', resource?: Recurso) => {
     setEntryModalTab('resource');
-    setResourceModalMode(mode);
+    setResourceModalMode(modo);
     setEditingResourceId(resource?.id ?? null);
     setResourceName(resource?.name ?? '');
     setResourceQuantity(resource?.quantity.replace(/^x/, '') ?? '');
@@ -729,7 +570,7 @@ function AppContent({
     setEntryModalVisible(true);
   };
   // Fechar também limpa valores antigos para a próxima abertura do formulário.
-  const closeResourceModal = (mostrarFeedback = true) => {
+  const fecharModalRecurso = (mostrarFeedback = true) => {
     setEntryModalVisible(false);
     setEditingResourceId(null);
     setResourceName('');
@@ -742,7 +583,7 @@ function AppContent({
     }
   };
   // Valida os campos e atualiza o recurso existente ou adiciona um novo.
-  const saveResource = () => {
+  const salvarRecurso = () => {
     const trimmedName = resourceName.trim();
     const trimmedQuantity = resourceQuantity.trim();
 
@@ -760,7 +601,7 @@ function AppContent({
       setResources((currentResources) => [
         ...currentResources,
         {
-          id: `resource-${Date.now()}`,
+          id: `resource-${obterHorarioAtual()}`,
           icon: '*',
           name: trimmedName,
           quantity: `x${trimmedQuantity}`,
@@ -769,7 +610,7 @@ function AppContent({
       ]);
     }
 
-    closeResourceModal(false);
+    fecharModalRecurso(false);
     setFeedback({
       mensagem: resourceModalMode === 'edit'
         ? 'Recurso alterado com sucesso'
@@ -778,7 +619,7 @@ function AppContent({
     });
   };
   // Trocar de aba inicia um formulário novo, sem reaproveitar dados de edição.
-  const switchEntryModalTab = (tab: 'category' | 'resource') => {
+  const alternarAbaCadastro = (tab: 'category' | 'resource') => {
     if (tab === entryModalTab) {
       return;
     }
@@ -794,7 +635,7 @@ function AppContent({
     setResourceDropdownOpen(false);
   };
   // O botão flutuante abre o formulário compartilhado começando pela aba Categoria.
-  const openEntryModal = () => {
+  const abrirModalCadastro = () => {
     setEntryModalTab('category');
     setCategoryModalMode('add');
     setCategoryName('');
@@ -802,7 +643,7 @@ function AppContent({
   };
 
   // ===== Modal de atividade: abrir, limpar, selecionar e salvar =====
-  const openActivityModal = () => {
+  const abrirModalAtividade = () => {
     setActivityName('');
     setActivityCategory(selectedCategory ?? categoryPages[0]?.[0] ?? '');
     setHorasConstrucao('');
@@ -815,7 +656,7 @@ function AppContent({
     setSelectedActivityResources([]);
     setActivityModalVisible(true);
   };
-  const closeActivityModal = (mostrarFeedback = true) => {
+  const fecharModalAtividade = (mostrarFeedback = true) => {
     setActivityModalVisible(false);
     setActivityName('');
     setActivityCategory('');
@@ -832,7 +673,7 @@ function AppContent({
       setFeedback({ mensagem: 'Operação cancelada', tipo: 'cancelado' });
     }
   };
-  const changeActivityCategory = (category: string) => {
+  const alterarCategoriaAtividade = (category: string) => {
     // Trocar categoria limpa seleções anteriores, pois os recursos são específicos do jogo.
     setActivityCategory(category);
     setSelectedActivityResources([]);
@@ -841,7 +682,7 @@ function AppContent({
     setActivityCategoryDropdownOpen(false);
     setActivityResourceDropdownOpen(false);
   };
-  const addActivityResource = () => {
+  const adicionarRecursoAtividade = () => {
     const trimmedName = activityResourceName.trim();
     const quantity = Number(activityResourceQuantity);
     const alreadyAdded = selectedActivityResources.some((resource) => resource.name === trimmedName);
@@ -858,7 +699,7 @@ function AppContent({
     setActivityResourceQuantity('');
     setActivityResourceDropdownOpen(false);
   };
-  const saveActivity = () => {
+  const salvarAtividade = () => {
     const trimmedName = activityName.trim();
     const horas = Number(horasConstrucao);
     const minutos = Number(minutosConstrucao);
@@ -883,26 +724,26 @@ function AppContent({
     setActivities((currentActivities) => [
       ...currentActivities,
       {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        id: `${obterHorarioAtual()}-${Math.random().toString(36).slice(2)}`,
         name: trimmedName,
         category: activityCategory,
         resources: selectedActivityResources,
         tempoConstrucaoSegundos,
       },
     ]);
-    closeActivityModal(false);
+    fecharModalAtividade(false);
     setFeedback({ mensagem: 'Atividade adicionada com sucesso', tipo: 'sucesso' });
   };
   // ===== Detalhe, estoque e ciclo de construção da atividade =====
   // A busca usa categoria + nome para não misturar recursos homônimos.
-  const getAvailableResourceQuantity = (category: string, name: string) => {
+  const obterQuantidadeRecursoDisponivel = (category: string, name: string) => {
     const resource = resources.find((item) => item.category === category && item.name === name);
     return Number(resource?.quantity.replace(/^x/, '') ?? 0);
   };
   const detalhesAtividadeConcluidos = activityDetails !== null && activityDetails.resources.every((item) => (
-    getAvailableResourceQuantity(activityDetails.category, item.name) >= item.required
+    obterQuantidadeRecursoDisponivel(activityDetails.category, item.name) >= item.required
   ));
-  const closeActivityDetails = () => {
+  const fecharDetalhesAtividade = () => {
     setActivityDetails(null);
     setExpandedInventoryResourceId(null);
     setAcquiredQuantity('');
@@ -921,14 +762,14 @@ function AppContent({
     idsAtividadesIniciando.current.add(atividadeParaIniciar.id);
     try {
       const temRecursosSuficientes = atividadeParaIniciar.resources.every((item) => (
-        getAvailableResourceQuantity(atividadeParaIniciar.category, item.name) >= item.required
+        obterQuantidadeRecursoDisponivel(atividadeParaIniciar.category, item.name) >= item.required
       ));
       if (!temRecursosSuficientes) {
         setFeedback({mensagem: 'Ainda faltam recursos para concluir esta atividade.', tipo: 'cancelado'});
         return;
       }
 
-      const inicioEm = Date.now();
+      const inicioEm = obterHorarioAtual();
       const terminaConstrucaoEm = inicioEm + atividadeParaIniciar.tempoConstrucaoSegundos * 1000;
 
       setResources((currentResources) => currentResources.map((resource) => {
@@ -975,7 +816,7 @@ function AppContent({
             },
             trigger: {
               type: SchedulableTriggerInputTypes.TIME_INTERVAL,
-              seconds: Math.max(1, Math.ceil((terminaConstrucaoEm - Date.now()) / 1000)),
+              seconds: Math.max(1, Math.ceil((terminaConstrucaoEm - obterHorarioAtual()) / 1000)),
             },
           });
           setActivities((currentActivities) => currentActivities.map((activity) => (
@@ -1002,16 +843,16 @@ function AppContent({
   };
   // Remove a atividade pronta e cancela qualquer aviso que ainda esteja agendado.
   const coletarAtividade = () => {
-    if (activityDetails === null || activityDetails.terminaConstrucaoEm === undefined || activityDetails.terminaConstrucaoEm > Date.now()) {
+    if (activityDetails === null || activityDetails.terminaConstrucaoEm === undefined || activityDetails.terminaConstrucaoEm > obterHorarioAtual()) {
       return;
     }
 
     cancelarNotificacaoAtividade(activityDetails);
     setActivities((currentActivities) => currentActivities.filter((activity) => activity.id !== activityDetails.id));
-    closeActivityDetails();
+    fecharDetalhesAtividade();
     setFeedback({mensagem: 'Atividade coletada e removida.', tipo: 'sucesso'});
   };
-  const cancelarNotificacaoAtividade = (atividade: Activity) => {
+  const cancelarNotificacaoAtividade = (atividade: Atividade) => {
     if (atividade.idNotificacao === undefined) {
       return;
     }
@@ -1020,7 +861,7 @@ function AppContent({
     });
   };
   // Soma unidades adquiridas ao recurso do inventário ligado à atividade atual.
-  const addAcquiredQuantity = (name: string) => {
+  const adicionarQuantidadeAdquirida = (name: string) => {
     if (activityDetails === null) {
       return;
     }
@@ -1046,7 +887,7 @@ function AppContent({
   };
 
   // ===== Animação, gesto e troca de página das categorias =====
-  const animateToCategoryPage = (nextPage: number) => {
+  const animarParaPaginaCategoria = (nextPage: number) => {
     const width = categoryBoxWidthRef.current;
 
     if (width === 0) {
@@ -1065,9 +906,9 @@ function AppContent({
       setSelectedCategory(null);
     });
   };
-  // PanResponder reconhece o arraste horizontal; refs fornecem valores atuais sem recriar o handler.
-  const categorySwipeResponder = useRef(
-    PanResponder.create({
+  // Os callbacks estáveis do PanResponder leem refs apenas quando o gesto ocorre.
+  // eslint-disable-next-line react-hooks/refs
+  const [categorySwipeResponder] = useState(() => PanResponder.create({
       // Só captura o gesto quando o movimento horizontal supera o vertical e o limiar escolhido.
       onMoveShouldSetPanResponder: (_, gestureState) => (
         Math.abs(gestureState.dx) > Math.abs(gestureState.dy)
@@ -1104,8 +945,7 @@ function AppContent({
           }
         });
       },
-    }),
-  ).current;
+    }));
   // ===== Dados derivados para listas e seletores =====
   const visibleResources = selectedCategory === null
     ? resources
@@ -1252,7 +1092,7 @@ function AppContent({
               animationType="fade"
               transparent
               visible={false}
-              onRequestClose={() => closeActivityModal()}
+              onRequestClose={() => fecharModalAtividade()}
             >
               {/* evita que o teclado cubra os campos em dispositivos móveis */}
               <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.espacoFlexivel}>
@@ -1294,7 +1134,7 @@ function AppContent({
                               accessibilityLabel="Categoria, obrigatório"
                               accessibilityRole="button"
                               key={category}
-                              onPress={() => changeActivityCategory(category)}
+                              onPress={() => alterarCategoriaAtividade(category)}
                               style={({ pressed }) => [styles.opcaoRecursoModal, pressed && styles.botaoPressionado]}
                             >
                               <Text style={styles.textoOpcaoRecursoModal}>{category}</Text>
@@ -1362,7 +1202,7 @@ function AppContent({
                       <Pressable
                         accessibilityRole="button"
                         disabled={activityResourceName.length === 0 || activityResourceQuantity.length === 0}
-                        onPress={addActivityResource}
+                        onPress={adicionarRecursoAtividade}
                         style={({ pressed }) => [
                           styles.toolbarBotao,
                           styles.botaoAdicionarRecursoModalAtividade,
@@ -1396,13 +1236,13 @@ function AppContent({
                     </ScrollView>
                     {/* ações de cancelar ou salvar o cadastro */}
                     <View style={styles.acoesModalCadastro}>
-                      <Pressable accessibilityRole="button" onPress={() => closeActivityModal()} style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}>
+                      <Pressable accessibilityRole="button" onPress={() => fecharModalAtividade()} style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}>
                         <Text style={styles.textoBotaoModal}>Cancelar</Text>
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
                         disabled={activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59}
-                        onPress={saveActivity}
+                        onPress={salvarAtividade}
                         style={({ pressed }) => [
                           styles.botaoModalCadastro,
                           (activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59) && styles.toolbarBotaoDesabilitado,
@@ -1418,7 +1258,7 @@ function AppContent({
             </Modal>
           </ScrollView>
           {/* botão flutuante para voltar à tela inicial */}
-          <FloatingHomeButton navigation={navigation} />
+          <BotaoFlutuanteInicio navigation={navigation} />
         </SafeAreaView>
       );
     }
@@ -1457,7 +1297,7 @@ function AppContent({
                 const activityResources = activity.resources.map((activityResource) => {
                   return {
                     ...activityResource,
-                    current: getAvailableResourceQuantity(activity.category, activityResource.name),
+                    current: obterQuantidadeRecursoDisponivel(activity.category, activityResource.name),
                   };
                 });
                 const completedCount = activityResources.filter((resource) => resource.current >= resource.required).length;
@@ -1546,14 +1386,14 @@ function AppContent({
                 );
               })}
             </View>
-            <SupabaseBackupButton data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />
+            <BotaoBackupSupabase data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />
             {/* ===== Modal de criação: título, placeholders e rótulos dos botões editáveis abaixo ===== */}
             {/* Modal renderiza acima da tela; onRequestClose recebe o botão Voltar do Android. */}
             <Modal
               animationType="fade"
               transparent
               visible={activityModalVisible}
-              onRequestClose={() => closeActivityModal()}
+              onRequestClose={() => fecharModalAtividade()}
             >
               {/* KeyboardAvoidingView ajusta o conteúdo quando o teclado virtual aparece. */}
               <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.espacoFlexivel}>
@@ -1561,7 +1401,7 @@ function AppContent({
                   <Pressable
                     accessibilityLabel="Cancelar criação da atividade"
                     accessibilityRole="button"
-                    onPress={() => closeActivityModal()}
+                    onPress={() => fecharModalAtividade()}
                     style={StyleSheet.absoluteFill}
                   />
                   <View style={styles.modalCadastro}>
@@ -1584,7 +1424,7 @@ function AppContent({
                       {activityCategoryDropdownOpen && (
                         <View style={styles.opcoesRecursoModal}>
                           {resourceCategoryOptions.map((category) => (
-                            <Pressable accessibilityRole="button" key={category} onPress={() => changeActivityCategory(category)} style={({ pressed }) => [styles.opcaoRecursoModal, pressed && styles.botaoPressionado]}>
+                            <Pressable accessibilityRole="button" key={category} onPress={() => alterarCategoriaAtividade(category)} style={({ pressed }) => [styles.opcaoRecursoModal, pressed && styles.botaoPressionado]}>
                               <Text style={styles.textoOpcaoRecursoModal}>{category}</Text>
                             </Pressable>
                           ))}
@@ -1633,7 +1473,7 @@ function AppContent({
                         </View>
                       )}
                       {/* símbolo e texto do botão que inclui o recurso selecionado */}
-                      <Pressable accessibilityRole="button" disabled={activityResourceName.length === 0 || activityResourceQuantity.length === 0} onPress={addActivityResource} style={({ pressed }) => [styles.toolbarBotao, styles.botaoAdicionarRecursoModalAtividade, (activityResourceName.length === 0 || activityResourceQuantity.length === 0) && styles.toolbarBotaoDesabilitado, pressed && styles.botaoPressionado]}>
+                      <Pressable accessibilityRole="button" disabled={activityResourceName.length === 0 || activityResourceQuantity.length === 0} onPress={adicionarRecursoAtividade} style={({ pressed }) => [styles.toolbarBotao, styles.botaoAdicionarRecursoModalAtividade, (activityResourceName.length === 0 || activityResourceQuantity.length === 0) && styles.toolbarBotaoDesabilitado, pressed && styles.botaoPressionado]}>
                         <Text style={styles.toolbarIcone}>+</Text>
                         <Text style={styles.toolbarRotulo}>Adicionar recurso</Text>
                       </Pressable>
@@ -1699,10 +1539,10 @@ function AppContent({
                     </ScrollView>
                     {/* ações para cancelar ou salvar a atividade */}
                     <View style={styles.acoesModalCadastro}>
-                      <Pressable accessibilityRole="button" onPress={() => closeActivityModal()} style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}>
+                      <Pressable accessibilityRole="button" onPress={() => fecharModalAtividade()} style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}>
                         <Text style={styles.textoBotaoModal}>Cancelar</Text>
                       </Pressable>
-                      <Pressable accessibilityRole="button" disabled={activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59} onPress={saveActivity} style={({ pressed }) => [styles.botaoModalCadastro, (activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59) && styles.toolbarBotaoDesabilitado, pressed && styles.botaoPressionado]}>
+                      <Pressable accessibilityRole="button" disabled={activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59} onPress={salvarAtividade} style={({ pressed }) => [styles.botaoModalCadastro, (activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59) && styles.toolbarBotaoDesabilitado, pressed && styles.botaoPressionado]}>
                         <Text style={styles.textoBotaoModal}>Salvar</Text>
                       </Pressable>
                     </View>
@@ -1715,7 +1555,7 @@ function AppContent({
             <Modal
               animationType="slide"
               visible={activityDetails !== null}
-              onRequestClose={closeActivityDetails}
+              onRequestClose={fecharDetalhesAtividade}
             >
               {/* Ajusta a área útil conforme o teclado e respeita diferenças de plataforma. */}
               <KeyboardAvoidingView
@@ -1734,7 +1574,7 @@ function AppContent({
                         <Pressable
                           accessibilityLabel="Fechar atividade"
                           accessibilityRole="button"
-                          onPress={closeActivityDetails}
+                          onPress={fecharDetalhesAtividade}
                           style={({ pressed }) => [styles.botaoFecharDetalheAtividade, pressed && styles.botaoPressionado]}
                         >
                           <Text style={styles.textoBotaoFecharDetalheAtividade}>&#10005;</Text>
@@ -1758,7 +1598,7 @@ function AppContent({
                             resource.category === activityDetails.category
                             && resource.name === item.name
                           ));
-                          const availableQuantity = getAvailableResourceQuantity(activityDetails.category, item.name);
+                          const availableQuantity = obterQuantidadeRecursoDisponivel(activityDetails.category, item.name);
                           // O progresso compara o estoque atual com a meta salva na atividade.
                           const isComplete = availableQuantity >= item.required;
                           const isExpanded = inventoryResource !== undefined
@@ -1809,7 +1649,7 @@ function AppContent({
                                       keyboardType="numeric"
                                       maxLength={12}
                                       onChangeText={(value) => setAcquiredQuantity(value.replace(/[^0-9]/g, ''))}
-                                      onSubmitEditing={() => addAcquiredQuantity(item.name)}
+                                      onSubmitEditing={() => adicionarQuantidadeAdquirida(item.name)}
                                       placeholder="Unidades obtidas"
                                       placeholderTextColor="#B8B4C6"
                                       returnKeyType="done"
@@ -1821,7 +1661,7 @@ function AppContent({
                                   <Pressable
                                     accessibilityRole="button"
                                     disabled={acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0}
-                                    onPress={() => addAcquiredQuantity(item.name)}
+                                    onPress={() => adicionarQuantidadeAdquirida(item.name)}
                                     style={({ pressed }) => [
                                       styles.botaoConfirmarAdicao,
                                       (acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0) && styles.componenteDesabilitado,
@@ -1881,8 +1721,8 @@ function AppContent({
               <Text style={styles.textoPopupFeedback}>{feedback.mensagem}</Text>
             </View>
           )}
-          <FloatingHomeButton navigation={navigation} />
-          <FloatingAddButton onPress={openActivityModal} />
+          <BotaoFlutuanteInicio navigation={navigation} />
+          <BotaoFlutuanteAdicionar onPress={abrirModalAtividade} />
         </SafeAreaView>
       );
     }
@@ -1977,7 +1817,7 @@ function AppContent({
                   accessibilityRole="button"
                   accessibilityState={{ disabled: selectedCategory === null }}
                   disabled={selectedCategory === null}
-                  onPress={() => openCategoryModal('edit')}
+                  onPress={() => abrirModalCategoria('edit')}
                   style={({ pressed }) => [
                     styles.toolbarBotao,
                     selectedCategory === null && styles.toolbarBotaoDesabilitado,
@@ -1994,7 +1834,7 @@ function AppContent({
                   accessibilityLabel="Excluir categoria selecionada"
                   accessibilityState={{ disabled: selectedCategory === null }}
                   disabled={selectedCategory === null}
-                  onPress={deleteCategory}
+                  onPress={excluirCategoria}
                   style={({ pressed }) => [
                     styles.toolbarBotao,
                     selectedCategory === null && styles.toolbarBotaoDesabilitado,
@@ -2013,7 +1853,7 @@ function AppContent({
                   accessibilityLabel="Pagina anterior"
                   accessibilityState={{ disabled: categoryPage === 0 }}
                   disabled={categoryPage === 0}
-                  onPress={() => animateToCategoryPage(Math.max(categoryPage - 1, 0))}
+                  onPress={() => animarParaPaginaCategoria(Math.max(categoryPage - 1, 0))}
                   style={({ pressed }) => [
                     styles.botaoPagina,
                     categoryPage === 0 && styles.toolbarBotaoDesabilitado,
@@ -2029,7 +1869,7 @@ function AppContent({
                   accessibilityLabel="Proxima pagina"
                   accessibilityState={{ disabled: categoryPages.length === 0 || categoryPage === categoryPages.length - 1 }}
                   disabled={categoryPages.length === 0 || categoryPage === categoryPages.length - 1}
-                  onPress={() => animateToCategoryPage(Math.min(categoryPage + 1, categoryPages.length - 1))}
+                  onPress={() => animarParaPaginaCategoria(Math.min(categoryPage + 1, categoryPages.length - 1))}
                   style={({ pressed }) => [
                     styles.botaoPagina,
                     (categoryPages.length === 0 || categoryPage === categoryPages.length - 1) && styles.toolbarBotaoDesabilitado,
@@ -2097,7 +1937,7 @@ function AppContent({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Editar ${resource.name}`}
-                        onPress={() => openResourceModal('edit', resource)}
+                        onPress={() => abrirModalRecurso('edit', resource)}
                         style={({ pressed }) => [styles.botaoIconeRecurso, pressed && styles.botaoPressionado]}
                       >
                         <Text style={styles.textoBotaoRecurso}>&#x270E;</Text>
@@ -2106,7 +1946,7 @@ function AppContent({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Excluir ${resource.name}`}
-                        onPress={() => deleteResource(resource)}
+                        onPress={() => excluirRecurso(resource)}
                         style={({ pressed }) => [styles.botaoIconeRecurso, pressed && styles.botaoPressionado]}
                       >
                         <Text style={styles.textoBotaoRecurso}>&#10005;</Text>
@@ -2122,7 +1962,7 @@ function AppContent({
               animationType="fade"
               transparent
               visible={entryModalVisible}
-              onRequestClose={() => (entryModalTab === 'category' ? closeCategoryModal() : closeResourceModal())}
+              onRequestClose={() => (entryModalTab === 'category' ? fecharModalCategoria() : fecharModalRecurso())}
             >
               <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -2132,7 +1972,7 @@ function AppContent({
                   <Pressable
                     accessibilityLabel="Cancelar cadastro"
                     accessibilityRole="button"
-                    onPress={() => (entryModalTab === 'category' ? closeCategoryModal() : closeResourceModal())}
+                    onPress={() => (entryModalTab === 'category' ? fecharModalCategoria() : fecharModalRecurso())}
                     style={StyleSheet.absoluteFill}
                   />
                   <View style={styles.modalCadastro}>
@@ -2154,7 +1994,7 @@ function AppContent({
                             autoFocus
                             maxLength={32}
                             onChangeText={setCategoryName}
-                            onSubmitEditing={saveCategory}
+                            onSubmitEditing={salvarCategoria}
                             placeholder="Nome da categoria"
                             placeholderTextColor="#B8B4C6"
                             returnKeyType="done"
@@ -2231,7 +2071,7 @@ function AppContent({
                       {/* botão de cancelar a edição de recurso */}
                       <Pressable
                         accessibilityRole="button"
-                        onPress={() => (entryModalTab === 'category' ? closeCategoryModal() : closeResourceModal())}
+                        onPress={() => (entryModalTab === 'category' ? fecharModalCategoria() : fecharModalRecurso())}
                         style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}
                       >
                         <Text style={styles.textoBotaoModal}>Cancelar</Text>
@@ -2242,7 +2082,7 @@ function AppContent({
                         disabled={entryModalTab === 'category'
                           ? categoryName.trim().length === 0
                           : resourceName.trim().length === 0 || resourceQuantity.trim().length === 0 || resourceCategory.length === 0}
-                        onPress={entryModalTab === 'category' ? saveCategory : saveResource}
+                        onPress={entryModalTab === 'category' ? salvarCategoria : salvarRecurso}
                         style={({ pressed }) => [
                           styles.botaoModalCadastro,
                           (entryModalTab === 'category'
@@ -2260,7 +2100,7 @@ function AppContent({
                       <Pressable
                         accessibilityRole="tab"
                         accessibilityState={{ selected: entryModalTab === 'category' }}
-                        onPress={() => switchEntryModalTab('category')}
+                        onPress={() => alternarAbaCadastro('category')}
                         style={({ pressed }) => [
                           styles.abaModalCadastro,
                           entryModalTab === 'category' && styles.componenteSelecionado,
@@ -2273,7 +2113,7 @@ function AppContent({
                       <Pressable
                         accessibilityRole="tab"
                         accessibilityState={{ selected: entryModalTab === 'resource' }}
-                        onPress={() => switchEntryModalTab('resource')}
+                        onPress={() => alternarAbaCadastro('resource')}
                         style={({ pressed }) => [
                           styles.abaModalCadastro,
                           entryModalTab === 'resource' && styles.componenteSelecionado,
@@ -2324,7 +2164,7 @@ function AppContent({
                 </View>
               </View>
             </Modal>
-            <SupabaseBackupButton data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />
+            <BotaoBackupSupabase data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />
           </ScrollView>
           {/* Popup de feedback sobre a operação realizada */}
           {feedback !== null && (
@@ -2332,9 +2172,9 @@ function AppContent({
               <Text style={styles.textoPopupFeedback}>{feedback.mensagem}</Text>
             </View>
           )}
-          <FloatingHomeButton navigation={navigation} />
+          <BotaoFlutuanteInicio navigation={navigation} />
 
-          <FloatingAddButton onPress={openEntryModal} />
+          <BotaoFlutuanteAdicionar onPress={abrirModalCadastro} />
         </SafeAreaView>
       );
     }
@@ -2368,7 +2208,7 @@ function AppContent({
         {/* Texto do título que antecede os cartões de navegação. */}
         <Text style={styles.tituloSecao}>O que voce quer fazer?</Text>
         <View style={styles.acoes}>
-          {actions.map((action) => (
+          {acoesTelaInicial.map((action) => (
             // Pressable cria uma área tocável; pressed permite feedback visual durante o toque.
             <Pressable
               accessibilityRole="button"
@@ -2397,10 +2237,10 @@ function AppContent({
 }
 
 // ======================== BOTAO FLUTUANTE DE VOLTAR PARA A TELA INICIAL ========================
-function FloatingHomeButton({
+function BotaoFlutuanteInicio({
   navigation,
 }: {
-  navigation: NativeStackNavigationProp<RootStackParamList>;
+  navigation: NativeStackNavigationProp<ParametrosDasRotas>;
 }) {
   return (
     <Pressable
@@ -2416,7 +2256,7 @@ function FloatingHomeButton({
 }
 
 // ========================BOTAO FLUTUANTE DE ADICIONAR CATEGORIA OU RECURSO========================
-function FloatingAddButton({ onPress }: { onPress: () => void }) {
+function BotaoFlutuanteAdicionar({ onPress }: { onPress: () => void }) {
   return (
     <Pressable
       accessibilityLabel="Adicionar categoria ou recurso"
@@ -2429,24 +2269,6 @@ function FloatingAddButton({ onPress }: { onPress: () => void }) {
     </Pressable>
   );
 }
-
-// Bases tipográficas compartilhadas, NAO TOCAR
-const tipografiaCompartilhada = {
-  textoAcentuadoCompacto: {
-    color: '#A78BFA',
-    fontSize: 11,
-    fontWeight: '800' as const,
-  },
-  nomeItem: {
-    color: '#F5F3FF',
-    fontSize: 13,
-    fontWeight: '800' as const,
-  },
-  campoNumerico: {
-    color: '#FFFFFF',
-    fontSize: 15,
-  },
-};
 
 // ==================== Estilos: compartilhados e por tela ====================
 // Utilitários comuns ficam no início; os estilos específicos seguem agrupados por seção.

@@ -1,7 +1,7 @@
 {
   "name": "farm-helper-expo",
   "version": "1.0.0",
-  "main": "index.ts",
+  "main": "pontoEntrada.ts",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/native": "^7.4.1",
@@ -17,14 +17,24 @@
     "react-native-url-polyfill": "^4.0.0"
   },
   "devDependencies": {
+    "@testing-library/react-native": "^13.3.3",
+    "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.0",
+    "jest": "^30.5.2",
+    "jest-expo": "~58.0.16",
+    "react-test-renderer": "^19.3.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "lint": "eslint .",
+    "test": "jest",
+    "test:coverage": "jest --coverage"
   },
   "private": true
 }

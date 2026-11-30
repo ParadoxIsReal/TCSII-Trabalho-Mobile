@@ -17,7 +17,7 @@ Na primeira execução, o app apresenta categorias e recursos de demonstração 
 
 O fluxo principal reúne as telas **Início**, **Tutoriais**, **Categorias e recursos** e **Atividades**, navegadas por uma pilha do React Navigation. A interface usa áreas seguras, modais para formulários, paginação por botões e gesto nas categorias e listas roláveis para conteúdo extenso.
 
-O código da interface e das regras de negócio está concentrado em [App.tsx](App.tsx). O acesso ao backup Supabase está isolado em [src/services/supabaseBackup.ts](src/services/supabaseBackup.ts). A chave local `farm-helper-app-data` armazena as categorias, os recursos e as atividades em conjunto pelo AsyncStorage; a navegação aguarda o carregamento desses dados antes de montar as telas.
+O [Aplicativo.tsx](Aplicativo.tsx) compõe a navegação e o fluxo das telas. Os tipos do domínio, dados iniciais e persistência local ficam em [codigo-fonte/funcionalidades/dados-aplicativo/](codigo-fonte/funcionalidades/dados-aplicativo/); a formatação de duração está em [codigo-fonte/funcionalidades/atividades/formatarDuracao.ts](codigo-fonte/funcionalidades/atividades/formatarDuracao.ts). O acesso ao backup Supabase permanece isolado em [codigo-fonte/servicos/backupSupabase.ts](codigo-fonte/servicos/backupSupabase.ts). A chave local `farm-helper-app-data` mantém categorias, recursos e atividades no AsyncStorage, e o provider só monta as telas após carregar os dados.
 
 ## Tecnologias
 
@@ -26,6 +26,7 @@ O código da interface e das regras de negócio está concentrado em [App.tsx](A
 - AsyncStorage para persistência local;
 - `expo-notifications` para avisos locais;
 - Supabase JavaScript SDK para backup remoto, com sessão armazenada por `expo-secure-store`.
+- ESLint com a configuração Expo para análise estática.
 
 ## Executar
 
@@ -42,6 +43,19 @@ Para validar os tipos TypeScript sem gerar arquivos:
 
 ```bash
 npm exec tsc -- --noEmit
+```
+
+Para executar a análise estática:
+
+```bash
+npm run lint
+```
+
+Para executar os testes e verificar os limites de cobertura:
+
+```bash
+npm test -- --runInBand
+npm run test:coverage -- --runInBand
 ```
 
 Notificações dependem das permissões e do suporte do dispositivo/runtime; a apresentação em segundo plano pode variar conforme o sistema operacional. O backup Supabase seguro está disponível apenas no app Android ou iOS, não na versão web.
@@ -63,3 +77,4 @@ As ações de backup e restauração ficam no final das telas **Categorias e rec
 - [Etapa 05 - Atividades, estoque e construção](docs/etapa-05.md)
 - [Etapa 06 - Backup remoto com Supabase](docs/etapa-06.md)
 - [Etapa 07 - Estado compartilhado e recurso nativo](docs/etapa-07.md)
+- [Etapa 08 - Segurança, testes e qualidade](docs/etapa-08.md)

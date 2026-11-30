@@ -4,7 +4,7 @@
     "slug": "farm-helper",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./recursos-visuais/icone-aplicativo.png",
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-notifications",
@@ -16,14 +16,14 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./recursos-visuais/icone-adaptativo-primeiro-plano.png",
+        "backgroundImage": "./recursos-visuais/icone-adaptativo-fundo.png",
+        "monochromeImage": "./recursos-visuais/icone-adaptativo-monocromatico.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./recursos-visuais/favicon.png"
     }
   }
 }
