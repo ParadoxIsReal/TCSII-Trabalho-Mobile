@@ -5,7 +5,7 @@ Aplicativo mobile para organizar recursos de jogos e acompanhar atividades que d
 ## Funcionalidades
 
 - **Categorias e recursos:** organize os dados por jogo, cadastre e edite categorias e recursos e acompanhe os estoques. Recursos com o mesmo nome em categorias diferentes não compartilham quantidade.
-- **Atividades:** defina uma categoria, os recursos necessários e a duração da construção. A lista mostra o progresso dos requisitos; nos detalhes, é possível registrar recursos adquiridos no estoque.
+- **Atividades:** alterne entre a lista de atividades e uma lista virtualizada dos recursos necessários, somados por categoria. A lista mostra o progresso do estoque e permite adicionar unidades diretamente; considera apenas atividades sem construção iniciada.
 - **Construção e coleta:** confirme uma atividade quando houver recursos suficientes. Os materiais são descontados, e a atividade fica como **CONSTRUINDO** até o horário de término, depois como **PRONTA** para coleta. Duração vazia ou `00:00:00` significa conclusão imediata.
 - **Notificações locais:** construções com duração podem agendar um aviso no dispositivo. A permissão é solicitada quando necessário; negar ou não conseguir agendar a notificação não cancela a construção. Tocar no aviso abre os detalhes da atividade.
 - **Persistência local:** categorias, recursos, atividades e prazos das construções são salvos no dispositivo. A tela de tutoriais, seleções, filtros e formulários não alteram esses dados persistidos.
@@ -39,6 +39,24 @@ npx expo start --tunnel
 
 Abra o projeto pelo QR code no Expo Go compatível com o SDK do projeto ou use um dispositivo/runtime compatível. Os scripts `npm run android`, `npm run ios` e `npm run web` iniciam o Expo para a plataforma indicada.
 
+## APK de desenvolvimento
+
+O perfil EAS `development` gera um APK interno com `expo-dev-client`. Na primeira utilização, autentique e vincule o projeto ao EAS:
+
+```bash
+npx eas-cli login
+npx eas-cli init
+npm run build:android:development
+```
+
+Instale o APK gerado no telefone. Para testar alterações pelo Codespace sem reconstruir o APK, inicie o servidor com:
+
+```bash
+npm run start:dev-client
+```
+
+O túnel permite que o app instalado alcance o servidor remoto do Codespace. Mudanças em JavaScript/TypeScript aparecem no app conectado; alterações em dependências ou configuração nativa exigem gerar e instalar outro APK. O identificador Android configurado é `com.paradoxisreal.farmhelper` e deve permanecer estável para manter a identidade do app.
+
 Para validar os tipos TypeScript sem gerar arquivos:
 
 ```bash
@@ -66,7 +84,7 @@ Notificações dependem das permissões e do suporte do dispositivo/runtime; a a
 2. Habilite o provedor de autenticação anônima e crie a tabela `app_backups` com a política de Row Level Security (RLS) descrita em [docs/etapa-06.md](docs/etapa-06.md).
 3. Reinicie o Expo para carregar as variáveis de ambiente.
 
-As ações de backup e restauração ficam no final das telas **Categorias e recursos** e **Atividades**. Na primeira operação de backup ou restauração, o app cria uma sessão anônima e a armazena no dispositivo. O backup fica associado a essa sessão/instalação; não é uma conta recuperável em outro dispositivo. Use somente a chave **Publishable** no app — nunca a chave `service_role`. O envio substitui o backup anterior da sessão; a restauração consulta esse backup e substitui os dados locais somente após confirmação.
+As ações de backup e restauração ficam no final das telas **Categorias e recursos** e **Atividades**. Na primeira operação de backup ou restauração, o app cria uma sessão anônima e a armazena no dispositivo. O backup fica associado a essa sessão/instalação; não é uma conta recuperável em outro dispositivo. Use somente a chave **Publishable** no app — nunca a chave `service_role`. O envio substitui o backup anterior da sessão após confirmação; a restauração consulta esse backup e substitui os dados locais somente após confirmação.
 
 ## Documentação
 

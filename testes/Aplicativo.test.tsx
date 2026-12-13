@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireEvent as acionarEvento, render as renderizar, screen as tela, waitFor as aguardar } from '@testing-library/react-native';
 import React from 'react';
 import { Alert as Alerta } from 'react-native';
+import { cancelScheduledNotificationAsync as cancelarNotificacaoAgendada } from 'expo-notifications/build/cancelScheduledNotificationAsync';
 import { scheduleNotificationAsync as agendarNotificacao } from 'expo-notifications/build/scheduleNotificationAsync';
 import Aplicativo from '../Aplicativo';
 import {
@@ -103,6 +104,7 @@ jest.mock('expo-notifications/build/cancelScheduledNotificationAsync', () => ({
 const simularEnvioBackup = jest.mocked(enviarBackupAoSupabase);
 const simularRestauracaoBackup = jest.mocked(restaurarBackupDoSupabase);
 const simularAgendamentoNotificacao = jest.mocked(agendarNotificacao);
+const simularCancelamentoNotificacao = jest.mocked(cancelarNotificacaoAgendada);
 
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -211,6 +213,134 @@ describe('categorias e recursos', () => {
 });
 
 describe('atividades', () => {
+  it('confirma exclusões por toque longo e pelos detalhes', async () => {
+    const simulacaoAlerta = jest.spyOn(Alerta, 'alert').mockImplementation((_titulo, _mensagem, botoes) => {
+      botoes?.find((botao) => botao.text === 'Excluir')?.onPress?.();
+    });
+    await AsyncStorage.setItem('farm-helper-app-data', JSON.stringify({
+      categoryPages: [['Fazenda']],
+      resources: [],
+      activities: [
+        {
+          id: 'toque-longo',
+          name: 'Excluir por toque longo',
+          category: 'Fazenda',
+          resources: [{name: 'Madeira', required: 1}],
+          tempoConstrucaoSegundos: 60,
+          idNotificacao: 'notificacao-atividade-excluida',
+        },
+        {
+          id: 'detalhes',
+          name: 'Excluir pelos detalhes',
+          category: 'Fazenda',
+          resources: [{name: 'Pedra', required: 1}],
+          tempoConstrucaoSegundos: 0,
+        },
+      ],
+    }));
+
+    renderizar(<Aplicativo />);
+    acionarEvento.press(await tela.findByText('Atividades'));
+    acionarEvento(await tela.findByLabelText('Abrir atividade Excluir por toque longo'), 'longPress');
+
+    await aguardar(() => {
+      expect(tela.queryByText('Excluir por toque longo')).toBeNull();
+    });
+    expect(simulacaoAlerta).toHaveBeenNthCalledWith(
+      1,
+      'Excluir atividade?',
+      expect.stringContaining('Excluir por toque longo'),
+      expect.arrayContaining([
+        expect.objectContaining({text: 'Cancelar', style: 'cancel'}),
+        expect.objectContaining({text: 'Excluir', style: 'destructive', onPress: expect.any(Function)}),
+      ]),
+    );
+    expect(simularCancelamentoNotificacao).toHaveBeenCalledWith('notificacao-atividade-excluida');
+
+    acionarEvento.press(await tela.findByLabelText('Abrir atividade Excluir pelos detalhes'));
+    acionarEvento.press(tela.getByRole('button', {name: 'Excluir atividade Excluir pelos detalhes'}));
+
+    await aguardar(() => {
+      expect(tela.queryByText('Excluir pelos detalhes')).toBeNull();
+    });
+    expect(simulacaoAlerta).toHaveBeenCalledTimes(2);
+  });
+
+  it('alternates between virtualized activities and pending resources grouped by category', async () => {
+    await AsyncStorage.setItem('farm-helper-app-data', JSON.stringify({
+      categoryPages: [['Fazenda', 'Mina']],
+      resources: [
+        {id: 'madeira-fazenda', icon: '*', name: 'Madeira', quantity: 'x5', category: 'Fazenda'},
+        {id: 'pedra-fazenda', icon: '#', name: 'Pedra', quantity: 'x3', category: 'Fazenda'},
+        {id: 'ferro-mina', icon: '#', name: 'Ferro', quantity: 'x10', category: 'Mina'},
+      ],
+      activities: [
+        {
+          id: 'pendente-1',
+          name: 'Construir celeiro',
+          category: 'Fazenda',
+          resources: [{name: 'Madeira', required: 2}, {name: 'Pedra', required: 3}],
+          tempoConstrucaoSegundos: 0,
+        },
+        {
+          id: 'pendente-2',
+          name: 'Construir ponte',
+          category: 'Fazenda',
+          resources: [{name: 'Madeira', required: 4}],
+          tempoConstrucaoSegundos: 0,
+        },
+        {
+          id: 'pendente-3',
+          name: 'Extrair ferro',
+          category: 'Mina',
+          resources: [{name: 'Ferro', required: 8}],
+          tempoConstrucaoSegundos: 0,
+        },
+        {
+          id: 'construindo',
+          name: 'Construir moinho',
+          category: 'Fazenda',
+          resources: [{name: 'Madeira', required: 10}],
+          tempoConstrucaoSegundos: 60,
+          terminaConstrucaoEm: Date.now() + 60_000,
+        },
+        {
+          id: 'pronta',
+          name: 'Construir mina',
+          category: 'Mina',
+          resources: [{name: 'Madeira', required: 20}],
+          tempoConstrucaoSegundos: 60,
+          terminaConstrucaoEm: Date.now() - 60_000,
+        },
+      ],
+    }));
+
+    renderizar(<Aplicativo />);
+    acionarEvento.press(await tela.findByText('Atividades'));
+
+    expect(await tela.findByLabelText('Abrir atividade Construir celeiro')).toBeTruthy();
+    acionarEvento.press(tela.getByRole('tab', {name: 'Recursos necessários'}));
+
+    expect(tela.queryByText('Construir celeiro')).toBeNull();
+    expect(tela.getByText('Fazenda')).toBeTruthy();
+    expect(tela.getByText('Mina')).toBeTruthy();
+    expect(tela.getByText('Madeira')).toBeTruthy();
+    expect(tela.getByText('5/6')).toBeTruthy();
+    expect(tela.getByText('3/3')).toBeTruthy();
+    expect(tela.getByText('Ferro')).toBeTruthy();
+    expect(tela.getByText('10/8')).toBeTruthy();
+    expect(tela.getAllByText('✓')).toHaveLength(2);
+    expect(tela.queryByText('5/16')).toBeNull();
+    expect(tela.queryByText('0/20')).toBeNull();
+
+    acionarEvento.press(tela.getByLabelText('Adicionar unidades de Madeira'));
+    acionarEvento.changeText(tela.getByLabelText('Unidades adquiridas de Madeira, obrigatório'), '1');
+    acionarEvento.press(tela.getByText('Adicionar'));
+
+    expect(await tela.findByText('6/6')).toBeTruthy();
+    expect(tela.getAllByText('✓')).toHaveLength(3);
+  });
+
   it('cria uma atividade, desconta estoque e permite coletar a construção instantânea', async () => {
     renderizar(<Aplicativo />);
     acionarEvento.press(await tela.findByText('Atividades'));
@@ -239,7 +369,7 @@ describe('atividades', () => {
 
   it('adiciona estoque pelo detalhe e confirma backup/restauração após confirmação explícita', async () => {
     const simulacaoAlerta = jest.spyOn(Alerta, 'alert').mockImplementation((_titulo, _mensagem, botoes) => {
-      botoes?.find((botao) => botao.text === 'Restaurar')?.onPress?.();
+      botoes?.find((botao) => botao.text === 'Fazer backup' || botao.text === 'Restaurar')?.onPress?.();
     });
     simularRestauracaoBackup.mockResolvedValue({
       categoryPages: [['Restaurada']],
@@ -267,6 +397,15 @@ describe('atividades', () => {
 
     acionarEvento.press(tela.getByText('Fazer backup'));
     await aguardar(() => expect(simularEnvioBackup).toHaveBeenCalledTimes(1));
+    expect(simulacaoAlerta).toHaveBeenNthCalledWith(
+      1,
+      'Salvar backup?',
+      expect.stringContaining('backup anterior'),
+      expect.arrayContaining([
+        expect.objectContaining({text: 'Cancelar', style: 'cancel'}),
+        expect.objectContaining({text: 'Fazer backup', style: 'destructive', onPress: expect.any(Function)}),
+      ]),
+    );
     acionarEvento.press(tela.getByText('Restaurar backup'));
     await aguardar(() => expect(simularRestauracaoBackup).toHaveBeenCalledTimes(1));
     expect(simulacaoAlerta).toHaveBeenCalled();
@@ -286,10 +425,12 @@ describe('atividades', () => {
     acionarEvento.press(tela.getByText('Salvar'));
 
     acionarEvento.press(await tela.findByLabelText('Abrir atividade Construir moinho'));
+    expect(tela.getByLabelText('Excluir atividade Construir moinho')).toBeTruthy();
     acionarEvento.press(tela.getByText('Confirmar'));
 
     await aguardar(() => {
       expect(tela.getAllByText('CONSTRUINDO').length).toBeGreaterThan(0);
+      expect(tela.queryByLabelText('Excluir atividade Construir moinho')).toBeNull();
       expect(simularAgendamentoNotificacao).toHaveBeenCalledWith(expect.objectContaining({
         content: expect.objectContaining({
           title: 'Construção concluída',

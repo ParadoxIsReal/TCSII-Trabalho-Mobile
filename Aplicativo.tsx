@@ -10,7 +10,7 @@ import {getPermissionsAsync, requestPermissionsAsync} from 'expo-notifications/b
 import {setNotificationHandler} from 'expo-notifications/build/NotificationsHandler';
 import {scheduleNotificationAsync} from 'expo-notifications/build/scheduleNotificationAsync';
 import {cancelScheduledNotificationAsync} from 'expo-notifications/build/cancelScheduledNotificationAsync';
-import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ProvedorDadosAplicativo, useDadosAplicativo} from './codigo-fonte/funcionalidades/dados-aplicativo/ProvedorDadosAplicativo';
 import type {Atividade, Recurso} from './codigo-fonte/funcionalidades/dados-aplicativo/tipos';
 import {formatarDuracao} from './codigo-fonte/funcionalidades/atividades/formatarDuracao';
@@ -37,11 +37,44 @@ type ParametrosDasRotas = {
   tracking: {idAtividade?: string} | undefined;
 };
 
+type LinhaRecursoNecessario =
+  | {key: string; tipo: 'categoria'; categoria: string}
+  | {key: string; tipo: 'recurso'; categoria: string; nome: string; quantidade: number};
+
 const NavegadorRotas = createNativeStackNavigator<ParametrosDasRotas>();
 const referenciaNavegacao = createNavigationContainerRef<ParametrosDasRotas>();
 
 function obterHorarioAtual(): number {
   return Date.now();
+}
+
+function obterListaRecursosNecessarios(activities: Atividade[]): LinhaRecursoNecessario[] {
+  const recursosPorCategoria = new Map<string, Map<string, number>>();
+
+  activities
+    .filter((activity) => activity.terminaConstrucaoEm === undefined)
+    .forEach((activity) => {
+      let recursos = recursosPorCategoria.get(activity.category);
+      if (recursos === undefined) {
+        recursos = new Map<string, number>();
+        recursosPorCategoria.set(activity.category, recursos);
+      }
+
+      activity.resources.forEach((resource) => {
+        recursos.set(resource.name, (recursos.get(resource.name) ?? 0) + resource.required);
+      });
+    });
+
+  return Array.from(recursosPorCategoria.entries()).flatMap(([categoria, recursos]) => [
+    {key: JSON.stringify(['categoria', categoria]), tipo: 'categoria' as const, categoria},
+    ...Array.from(recursos.entries()).map(([nome, quantidade]) => ({
+      key: JSON.stringify(['recurso', categoria, nome]),
+      tipo: 'recurso' as const,
+      categoria,
+      nome,
+      quantidade,
+    })),
+  ]);
 }
 
 // ===== Configuração para exibir notificações locais com o app aberto =====
@@ -194,16 +227,15 @@ type DadosBackupSupabase = {
 function BotaoBackupSupabase({data, onRestore}: {data: DadosBackupSupabase; onRestore: (data: DadosBackupSupabase) => void}) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'restoring' | 'success' | 'error' | 'empty'>('idle');
   const [message, setMessage] = useState('');
+  const hasData = data.categoryPages.some((page) => page.length > 0)
+    || data.resources.length > 0
+    || data.activities.length > 0;
 
   // Envia o estado completo do app para o registro do usuário atual.
   const salvarBackup = async () => {
     if (status === 'loading' || status === 'restoring') {
       return;
     }
-
-    const hasData = data.categoryPages.some((page) => page.length > 0)
-      || data.resources.length > 0
-      || data.activities.length > 0;
 
     if (!hasData) {
       setStatus('empty');
@@ -222,6 +254,27 @@ function BotaoBackupSupabase({data, onRestore}: {data: DadosBackupSupabase; onRe
       setStatus('error');
       setMessage(error instanceof Error ? `Falha no backup: ${error.message}` : 'Falha ao enviar o backup.');
     }
+  };
+
+  // Confirma antes de substituir o backup remoto desta instalação.
+  const confirmarBackup = () => {
+    if (status === 'loading' || status === 'restoring') {
+      return;
+    }
+
+    if (!hasData) {
+      void salvarBackup();
+      return;
+    }
+
+    Alert.alert(
+      'Salvar backup?',
+      'O backup anterior desta instalação será substituído pelos dados locais atuais. Deseja continuar?',
+      [
+        {text: 'Cancelar', style: 'cancel'},
+        {text: 'Fazer backup', style: 'destructive', onPress: () => { void salvarBackup(); }},
+      ],
+    );
   };
 
   // Busca o registro e aplica seus dados somente depois da confirmação.
@@ -271,7 +324,7 @@ function BotaoBackupSupabase({data, onRestore}: {data: DadosBackupSupabase; onRe
           accessibilityRole="button"
           accessibilityState={{disabled: operacaoEmAndamento}}
           disabled={operacaoEmAndamento}
-          onPress={salvarBackup}
+          onPress={confirmarBackup}
           style={({pressed}) => [styles.botaoBackup, operacaoEmAndamento && styles.botaoBackupCarregando, pressed && styles.botaoPressionado]}
         >
           <Text style={styles.textoBotaoBackup}>Fazer backup</Text>
@@ -344,6 +397,7 @@ function ConteudoAplicativo({
   // ===== Estado da tela Atividades =====
   // Lista, detalhe aberto, expansão do estoque e campos de criação/adição.
   const [activityDetails, setActivityDetails] = useState<Atividade | null>(null);
+  const [abaAtividades, setAbaAtividades] = useState<'atividades' | 'recursos'>('atividades');
   // Campos e relógio usados pelo cadastro e acompanhamento das construções.
   const [horasConstrucao, setHorasConstrucao] = useState('');
   const [minutosConstrucao, setMinutosConstrucao] = useState('');
@@ -368,6 +422,10 @@ function ConteudoAplicativo({
   const categoryBoxWidthRef = useRef(categoryBoxWidth);
   // Animated.Value mantém a posição do trilho animado entre atualizações da tela.
   const [categoryTrackX] = useState(() => new Animated.Value(0));
+  const linhasRecursosNecessarios = useMemo(
+    () => obterListaRecursosNecessarios(activities),
+    [activities],
+  );
 
   useLayoutEffect(() => {
     categoryPageRef.current = categoryPage;
@@ -860,15 +918,29 @@ function ConteudoAplicativo({
       console.warn('Não foi possível cancelar a notificação da atividade removida.', erro);
     });
   };
-  // Soma unidades adquiridas ao recurso do inventário ligado à atividade atual.
-  const adicionarQuantidadeAdquirida = (name: string) => {
-    if (activityDetails === null) {
-      return;
+  const excluirAtividade = (atividade: Atividade) => {
+    cancelarNotificacaoAtividade(atividade);
+    setActivities((currentActivities) => currentActivities.filter((item) => item.id !== atividade.id));
+    if (activityDetails?.id === atividade.id) {
+      fecharDetalhesAtividade();
     }
-
+    setFeedback({mensagem: 'Atividade excluída.', tipo: 'sucesso'});
+  };
+  const confirmarExclusaoAtividade = (atividade: Atividade) => {
+    Alert.alert(
+      'Excluir atividade?',
+      `A atividade "${atividade.name}" será removida. Recursos já consumidos não serão devolvidos. Esta ação não pode ser desfeita.`,
+      [
+        {text: 'Cancelar', style: 'cancel'},
+        {text: 'Excluir', style: 'destructive', onPress: () => excluirAtividade(atividade)},
+      ],
+    );
+  };
+  // Soma unidades adquiridas ao recurso do inventário da categoria informada.
+  const adicionarQuantidadeAdquirida = (category: string, name: string) => {
     const quantityToAdd = Number(acquiredQuantity);
     const matchingResource = resources.find((resource) => (
-      resource.category === activityDetails.category
+      resource.category === category
       && resource.name === name
     ));
 
@@ -884,6 +956,51 @@ function ConteudoAplicativo({
     )));
     setExpandedInventoryResourceId(null);
     setAcquiredQuantity('');
+  };
+  const alternarFormularioAdicaoEstoque = (resourceId: string) => {
+    setExpandedInventoryResourceId((currentId) => (
+      currentId === resourceId ? null : resourceId
+    ));
+    setAcquiredQuantity('');
+  };
+  const renderFormularioAdicaoEstoque = (category: string, name: string, resourceId?: string) => {
+    if (resourceId === undefined || expandedInventoryResourceId !== resourceId) {
+      return null;
+    }
+
+    return (
+      <View style={styles.formularioAdicionarEstoque}>
+        <View style={styles.conteudoFlexivel}>
+          <Text style={styles.rotuloCampoModal}>
+            Unidades obtidas<Text style={styles.asteriscoObrigatorio}> *</Text>
+          </Text>
+          <TextInput
+            accessibilityLabel={`Unidades adquiridas de ${name}, obrigatório`}
+            keyboardType="numeric"
+            maxLength={12}
+            onChangeText={(value) => setAcquiredQuantity(value.replace(/[^0-9]/g, ''))}
+            onSubmitEditing={() => adicionarQuantidadeAdquirida(category, name)}
+            placeholder="Unidades obtidas"
+            placeholderTextColor="#B8B4C6"
+            returnKeyType="done"
+            style={styles.campoQuantidadeAdquirida}
+            value={acquiredQuantity}
+          />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          disabled={acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0}
+          onPress={() => adicionarQuantidadeAdquirida(category, name)}
+          style={({ pressed }) => [
+            styles.botaoConfirmarAdicao,
+            (acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0) && styles.componenteDesabilitado,
+            pressed && styles.botaoPressionado,
+          ]}
+        >
+          <Text style={styles.textoConfirmarAdicao}>Adicionar</Text>
+        </Pressable>
+      </View>
+    );
   };
 
   // ===== Animação, gesto e troca de página das categorias =====
@@ -962,7 +1079,7 @@ function ConteudoAplicativo({
       return (
         <SafeAreaView style={styles.areaSegura}>
           <StatusBar style="light" />
-          {/* ScrollView é indicado aqui porque o tutorial é curto e todo o conteúdo pode ser montado de uma vez. */}
+          {/* O tutorial é longo e rolável para cobrir o fluxo completo do aplicativo. */}
           <ScrollView contentContainerStyle={[styles.containerTela, styles.containerTutorial]} showsVerticalScrollIndicator={false}>
             <Pressable
               accessibilityRole="button"
@@ -978,19 +1095,18 @@ function ConteudoAplicativo({
               <Text style={styles.sobretitulo}>COMO FUNCIONA</Text>
               <Text style={styles.tituloTutorial}>Do estoque ao fim</Text>
               <Text style={styles.introducaoTutorial}>
-                Separe os recursos por jogo, defina metas e acompanhe o progresso conforme seu estoque aumenta.
+                Siga o caminho completo: organize categorias e estoque, planeje atividades e acompanhe cada construção até a coleta.
               </Text>
             </View>
 
             <View style={styles.fluxoTutorial}>
-              {/* primeira etapa: organização por categoria */}
+              {/* primeira etapa: navegação, categorias e gesto de paginação */}
               <View style={styles.linhaHorizontal}>
                 <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>1</Text></View>
                 <View style={styles.conteudoFlexivel}>
-                  {/* título e explicação da etapa */}
-                  <Text style={styles.tituloEtapaTutorial}>Organize por jogo</Text>
+                  <Text style={styles.tituloEtapaTutorial}>Comece na tela inicial</Text>
                   <Text style={styles.descricaoEtapaTutorial}>
-                    Em Categorias e recursos, toque em ⊕ para abrir o modal. Use as abas na parte inferior para alternar entre Categoria e Recurso. Crie uma categoria para cada jogo.
+                    Toque em Categorias e recursos para organizar os dados, ou em Atividades para acompanhar seus planos. Nas telas internas, Voltar retorna à tela anterior e o botão de casa leva direto ao início. Role o conteúdo para cima ou para baixo; na faixa de categorias, arraste para os lados ou use as setas para mudar de página.
                   </Text>
                   {/* exemplo visual das categorias */}
                   <View style={[styles.superficie, styles.exemploCategoriaTutorial]}>
@@ -1008,16 +1124,18 @@ function ConteudoAplicativo({
 
               <View style={styles.conectorTutorial} />
 
-              {/* segunda etapa: recursos separados por categoria */}
+              {/* segunda etapa: cadastro, filtragem e manutenção das categorias */}
               <View style={styles.linhaHorizontal}>
                 <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>2</Text></View>
                 <View style={styles.conteudoFlexivel}>
-                  {/* título e explicação da etapa */}
-                  <Text style={styles.tituloEtapaTutorial}>Registre o estoque</Text>
+                  <Text style={styles.tituloEtapaTutorial}>Separe os dados por jogo</Text>
                   <Text style={styles.descricaoEtapaTutorial}>
-                    Na aba Recurso, informe nome, quantidade disponível e categoria. Estoques de recursos com o mesmo nome ficam separados quando pertencem a jogos diferentes.
+                    Em Categorias e recursos, toque em + e use a aba Categoria para criar uma categoria por jogo. Toque numa categoria para filtrar os recursos; toque nela novamente para remover o filtro. Editar renomeia a categoria e mantém seus vínculos. Excluir uma categoria também apaga seus recursos e atividades associados.
                   </Text>
-                  {/* dados de exemplo dos recursos e quantidades */}
+                  <Text style={[styles.descricaoEtapaTutorial, { marginTop: 8 }]}>
+                    Na aba Recurso, informe nome, quantidade em estoque e categoria. Recursos com o mesmo nome em categorias diferentes têm estoques separados. Editar altera um recurso; Excluir também remove atividades que dependem dele. Limpar apaga os recursos visíveis e atividades associadas após confirmação.
+                  </Text>
+                  {/* exemplo de recursos com estoques independentes por categoria */}
                   <View style={[styles.superficie, styles.exemploRecursoTutorial]}>
                     {[
                       { icon: '*', name: 'Ferro / catg1', quantity: 'x99' },
@@ -1035,23 +1153,22 @@ function ConteudoAplicativo({
 
               <View style={styles.conectorTutorial} />
 
-              {/* terceira etapa: metas e atualização do estoque */}
+              {/* terceira etapa: criação e ciclo da atividade */}
               <View style={styles.linhaHorizontal}>
                 <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>3</Text></View>
                 <View style={styles.conteudoFlexivel}>
-                  {/* título e explicação da etapa */}
-                  <Text style={styles.tituloEtapaTutorial}>Crie e acompanhe atividades</Text>
+                  <Text style={styles.tituloEtapaTutorial}>Crie uma atividade</Text>
                   <Text style={styles.descricaoEtapaTutorial}>
-                    Em Atividades, toque em ⊕ para escolher a categoria, adicionar os recursos necessários e definir o tempo de construção em HH:MM:SS. Use + nos detalhes para registrar recursos que reuniu. Quando todos os itens estiverem completos, toque em Confirmar: as quantidades são descontadas do estoque e a construção começa. Ao terminar, receba uma notificação que abre a atividade; toque em Coletar para removê-la. Com 00:00:00, a atividade fica pronta para coletar imediatamente.
+                    Em Atividades, toque em +, informe o nome, escolha uma categoria e adicione cada recurso necessário com sua quantidade. Use o X para remover um recurso antes de salvar. Defina o tempo em HH:MM:SS; deixe vazio ou use 00:00:00 para uma construção imediata. Minutos e segundos vão de 00 a 59. Salvar registra a atividade, mas ainda não desconta o estoque.
                   </Text>
-                  {/* exemplo visual de atividade pronta para iniciar a construção */}
+                  {/* exemplo visual de progresso antes de confirmar a atividade */}
                   <View style={[styles.superficie, styles.exemploAtividadeTutorial]}>
                     <View style={styles.cabecalhoAtividadeTutorial}>
                       <View>
                         <Text style={styles.nomeAtividadeTutorial}>Construir celeiro</Text>
                         <Text style={styles.categoriaAtividadeTutorial}>catg1</Text>
                       </View>
-                      <Text style={styles.situacaoAtividadeTutorial}>CONCLUÍDA</Text>
+                      <Text style={styles.situacaoAtividadeTutorial}>CONCLUIDA</Text>
                     </View>
                     <View style={styles.linhaRecursoAtividadeTutorial}>
                       <Text style={[styles.textoRecursoTutorial, styles.textoConcluidoRiscado]}>Ferro</Text>
@@ -1075,17 +1192,65 @@ function ConteudoAplicativo({
                       <Text style={styles.textoBotaoConstrucaoTutorial}>Confirmar</Text>
                     </View>
                   </View>
-                  <Text style={styles.descricaoPosAtividadeTutorial}>
-                    Depois de confirmar: CONSTRUINDO → notificação ao terminar → Coletar.
+                  <Text style={[styles.descricaoEtapaTutorial, { marginTop: 10 }]}>
+                    Abra o cartão para ver todos os recursos e o progresso estoque/necessário. Antes de iniciar a construção, toque em + nos detalhes ou na aba Recursos necessários, informe as unidades obtidas e toque em Adicionar.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.conectorTutorial} />
+
+              <View style={styles.linhaHorizontal}>
+                <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>4</Text></View>
+                <View style={styles.conteudoFlexivel}>
+                  <Text style={styles.tituloEtapaTutorial}>Use as duas abas de acompanhamento</Text>
+                  <Text style={styles.descricaoEtapaTutorial}>
+                    Lista de atividades abre por padrão. Os cartões mostram o estado PENDENTE, CONCLUIDA, CONSTRUINDO ou PRONTA; toque num cartão para abrir os detalhes completos. Na aba Recursos necessários, veja os totais por categoria para todas as atividades ainda não iniciadas. Atividades em construção ou prontas para coleta não entram nessa soma. O indicador mostra estoque/necessário e marca ✓ quando a quantidade já basta.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.conectorTutorial} />
+
+              <View style={styles.linhaHorizontal}>
+                <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>5</Text></View>
+                <View style={styles.conteudoFlexivel}>
+                  <Text style={styles.tituloEtapaTutorial}>Confirme, construa e colete</Text>
+                  <Text style={styles.descricaoEtapaTutorial}>
+                    Quando todos os recursos estiverem disponíveis, toque em Confirmar. O estoque é descontado e a construção começa; atividades com duração mostram a contagem regressiva. O app pode pedir permissão para enviar uma notificação; se ela for negada, a construção continua normalmente. Ao terminar, a atividade fica PRONTA. Toque na notificação para abrir os detalhes ou abra o cartão e toque em Coletar. Em construções imediatas, Coletar fica disponível logo após Confirmar.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.conectorTutorial} />
+
+              <View style={styles.linhaHorizontal}>
+                <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>6</Text></View>
+                <View style={styles.conteudoFlexivel}>
+                  <Text style={styles.tituloEtapaTutorial}>Exclua com atenção</Text>
+                  <Text style={styles.descricaoEtapaTutorial}>
+                    Para excluir uma atividade, mantenha o dedo pressionado sobre o cartão e confirme; antes de iniciar a construção, também é possível abrir os detalhes e tocar em Excluir atividade. Esse botão some depois de Confirmar, mas o toque longo no cartão continua disponível. Excluir uma atividade não devolve recursos já consumidos e cancela sua notificação pendente.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.conectorTutorial} />
+
+              <View style={styles.linhaHorizontal}>
+                <View style={styles.numeroEtapaTutorial}><Text style={styles.textoNumeroEtapaTutorial}>7</Text></View>
+                <View style={styles.conteudoFlexivel}>
+                  <Text style={styles.tituloEtapaTutorial}>Salve ou restaure um backup</Text>
+                  <Text style={styles.descricaoEtapaTutorial}>
+                    Os dados ficam salvos no dispositivo. No fim das telas Categorias e recursos e Atividades, com dados locais, Fazer backup pede confirmação e substitui o backup anterior desta instalação no Supabase. Restaurar backup substitui os dados locais após confirmação. Essas operações são manuais e exigem o Supabase configurado. O backup é vinculado a esta instalação, não sincroniza automaticamente e não pode ser recuperado em outro dispositivo.
                   </Text>
                 </View>
               </View>
             </View>
 
-            {/* dica resumida sobre categoria, estoque e atividades */}
+            {/* lembrete final dos gestos e do efeito da confirmação */}
             <View style={styles.dicaTutorial}>
               <Text style={styles.iconeDicaTutorial}>i</Text>
-              <Text style={styles.textoDicaTutorial}>O estoque é separado por categoria. Confirmar uma construção consome os recursos necessários; a notificação depende da permissão do telefone.</Text>
+              <Text style={styles.textoDicaTutorial}>Categorias: arraste na horizontal ou use as setas. Listas: role na vertical. Cartões de atividade: toque para abrir ou mantenha pressionado para excluir. Confirmar consome os recursos necessários.</Text>
             </View>
             {/* Modal de demonstração desativado nesta tela; o cadastro real fica em Atividades. */}
             <Modal
@@ -1268,7 +1433,7 @@ function ConteudoAplicativo({
       return (
         <SafeAreaView style={styles.areaSegura}>
           <StatusBar style="light" />
-          <ScrollView contentContainerStyle={[styles.containerTela, styles.containerComRodape]} showsVerticalScrollIndicator={false}>
+          <View style={styles.cabecalhoFixadoAtividades}>
             <Pressable
               accessibilityRole="button"
               onPress={() => navigation.goBack()}
@@ -1284,16 +1449,57 @@ function ConteudoAplicativo({
                 <Text style={styles.sobretitulo}>ACOMPANHAR</Text>
                 <Text style={styles.tituloAtividades}>Atividades</Text>
               </View>
-              <Text style={styles.contadorAtividades}>{activities.length} atividades</Text>
+              <Text style={styles.contadorAtividades}>
+                {abaAtividades === 'atividades'
+                  ? `${activities.length} atividades`
+                  : `${linhasRecursosNecessarios.filter((linha) => linha.tipo === 'recurso').length} recursos`}
+              </Text>
             </View>
 
-            <View style={styles.listaAtividades}>
-              {/* texto exibido quando ainda não há atividades */}
-              {activities.length === 0 && (
-                <Text style={styles.atividadesVazio}>Nenhuma atividade cadastrada.</Text>
-              )}
-              {/* cartões com nome, categoria, status e progresso de cada atividade */}
-              {activities.map((activity) => {
+            <View style={styles.abasAtividades}>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{selected: abaAtividades === 'atividades'}}
+                onPress={() => setAbaAtividades('atividades')}
+                style={({ pressed }) => [
+                  styles.botaoAbaAtividades,
+                  abaAtividades === 'atividades' && styles.botaoAbaAtividadesSelecionado,
+                  pressed && styles.botaoPressionado,
+                ]}
+              >
+                <Text style={[
+                  styles.textoAbaAtividades,
+                  abaAtividades === 'atividades' && styles.textoAbaAtividadesSelecionado,
+                ]}>Lista de atividades</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{selected: abaAtividades === 'recursos'}}
+                onPress={() => setAbaAtividades('recursos')}
+                style={({ pressed }) => [
+                  styles.botaoAbaAtividades,
+                  abaAtividades === 'recursos' && styles.botaoAbaAtividadesSelecionado,
+                  pressed && styles.botaoPressionado,
+                ]}
+              >
+                <Text style={[
+                  styles.textoAbaAtividades,
+                  abaAtividades === 'recursos' && styles.textoAbaAtividadesSelecionado,
+                ]}>Recursos necessários</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {abaAtividades === 'atividades' ? (
+            <FlatList
+              data={activities}
+              style={styles.listaVirtualizadaAtividades}
+              keyExtractor={(activity) => activity.id}
+              ListEmptyComponent={<Text style={styles.atividadesVazio}>Nenhuma atividade cadastrada.</Text>}
+              ListFooterComponent={<BotaoBackupSupabase data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />}
+              contentContainerStyle={styles.listaAtividades}
+              showsVerticalScrollIndicator={false}
+              renderItem={({item: activity}) => {
                 const activityResources = activity.resources.map((activityResource) => {
                   return {
                     ...activityResource,
@@ -1319,8 +1525,9 @@ function ConteudoAplicativo({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Abrir atividade ${activity.name}`}
-                    key={activity.id}
+                    accessibilityHint="Mantenha pressionado para excluir esta atividade."
                     onPress={() => setActivityDetails(activity)}
+                    onLongPress={() => confirmarExclusaoAtividade(activity)}
                     style={({ pressed }) => [styles.superficie, styles.cartaoAtividade, pressed && styles.cartaoAtividadePressionado]}
                   >
                     <View style={styles.cabecalhoCartaoAtividade}>
@@ -1384,9 +1591,72 @@ function ConteudoAplicativo({
                     </View>
                   </Pressable>
                 );
-              })}
-            </View>
-            <BotaoBackupSupabase data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />
+              }}
+            />
+          ) : (
+            <FlatList
+              data={linhasRecursosNecessarios}
+              style={styles.listaVirtualizadaAtividades}
+              keyExtractor={(linha) => linha.key}
+              ListEmptyComponent={<Text style={styles.atividadesVazio}>Nenhum recurso pendente.</Text>}
+              ListFooterComponent={<BotaoBackupSupabase data={{categoryPages, resources, activities}} onRestore={aplicarBackupRestaurado} />}
+              extraData={{resources, expandedInventoryResourceId, acquiredQuantity}}
+              contentContainerStyle={[styles.listaAtividades, styles.listaRecursosNecessarios]}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              renderItem={({item: linha}) => {
+                if (linha.tipo === 'categoria') {
+                  return <Text style={styles.categoriaRecursosNecessarios}>{linha.categoria}</Text>;
+                }
+
+                const inventoryResource = resources.find((resource) => (
+                  resource.category === linha.categoria && resource.name === linha.nome
+                ));
+                const quantidadeDisponivel = obterQuantidadeRecursoDisponivel(linha.categoria, linha.nome);
+                const recursoCompleto = quantidadeDisponivel >= linha.quantidade;
+
+                return (
+                  <View>
+                    <View style={styles.linhaRecursoNecessario}>
+                      <View style={[
+                        styles.caixaRecursoAtividade,
+                        recursoCompleto && styles.caixaRecursoAtividadeCompleta,
+                      ]}>
+                        {recursoCompleto && <Text style={styles.marcaRecursoAtividade}>✓</Text>}
+                      </View>
+                      <Text style={[
+                        styles.nomeRecursoAtividade,
+                        recursoCompleto && styles.textoConcluidoRiscado,
+                      ]}>{linha.nome}</Text>
+                      <Text style={[
+                        styles.quantidadeRecursoAtividade,
+                        recursoCompleto && styles.textoQuantidadeConcluida,
+                      ]}>{quantidadeDisponivel}/{linha.quantidade}</Text>
+                      <Pressable
+                        accessibilityLabel={`Adicionar unidades de ${linha.nome}`}
+                        accessibilityRole="button"
+                        disabled={inventoryResource === undefined}
+                        onPress={() => {
+                          if (inventoryResource !== undefined) {
+                            alternarFormularioAdicaoEstoque(inventoryResource.id);
+                          }
+                        }}
+                        style={({pressed}) => [
+                          styles.botaoAdicionarRecursoDetalhe,
+                          styles.botaoAdicionarRecursoLista,
+                          inventoryResource === undefined && styles.componenteDesabilitado,
+                          pressed && styles.botaoPressionado,
+                        ]}
+                      >
+                        <Text style={styles.iconeAdicionarRecursoDetalhe}>+</Text>
+                      </Pressable>
+                    </View>
+                    {renderFormularioAdicaoEstoque(linha.categoria, linha.nome, inventoryResource?.id)}
+                  </View>
+                );
+              }}
+            />
+          )}
             {/* ===== Modal de criação: título, placeholders e rótulos dos botões editáveis abaixo ===== */}
             {/* Modal renderiza acima da tela; onRequestClose recebe o botão Voltar do Android. */}
             <Modal
@@ -1565,6 +1835,19 @@ function ConteudoAplicativo({
                 <SafeAreaView style={styles.modalDetalheAtividade}>
                   {activityDetails !== null && (
                     <>
+                      {activityDetails.terminaConstrucaoEm === undefined && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Excluir atividade ${activityDetails.name}`}
+                          onPress={() => confirmarExclusaoAtividade(activityDetails)}
+                          style={({pressed}) => [
+                            styles.botaoExcluirAtividadeDetalhe,
+                            pressed && styles.botaoPressionado,
+                          ]}
+                        >
+                          <Text style={styles.textoBotaoExcluirAtividadeDetalhe}>Excluir atividade</Text>
+                        </Pressable>
+                      )}
                       {/* nome, categoria e botão de fechar o detalhe */}
                       <View style={styles.cabecalhoModalDetalheAtividade}>
                         <View style={styles.conteudoFlexivel}>
@@ -1601,8 +1884,6 @@ function ConteudoAplicativo({
                           const availableQuantity = obterQuantidadeRecursoDisponivel(activityDetails.category, item.name);
                           // O progresso compara o estoque atual com a meta salva na atividade.
                           const isComplete = availableQuantity >= item.required;
-                          const isExpanded = inventoryResource !== undefined
-                            && expandedInventoryResourceId === inventoryResource.id;
 
                           return (
                             <View style={styles.linhaDetalheAtividade}>
@@ -1624,10 +1905,7 @@ function ConteudoAplicativo({
                                       return;
                                     }
 
-                                    setExpandedInventoryResourceId((currentId) => (
-                                      currentId === inventoryResource.id ? null : inventoryResource.id
-                                    ));
-                                    setAcquiredQuantity('');
+                                    alternarFormularioAdicaoEstoque(inventoryResource.id);
                                   }}
                                   style={({ pressed }) => [
                                     styles.botaoAdicionarRecursoDetalhe,
@@ -1638,41 +1916,7 @@ function ConteudoAplicativo({
                                   <Text style={styles.iconeAdicionarRecursoDetalhe}>+</Text>
                                 </Pressable>
                               </View>
-                              {isExpanded && (
-                                <View style={styles.formularioAdicionarEstoque}>
-                                  <View style={styles.conteudoFlexivel}>
-                                    <Text style={styles.rotuloCampoModal}>
-                                      Unidades obtidas<Text style={styles.asteriscoObrigatorio}> *</Text>
-                                    </Text>
-                                    <TextInput
-                                      accessibilityLabel={`Unidades adquiridas de ${item.name}, obrigatório`}
-                                      keyboardType="numeric"
-                                      maxLength={12}
-                                      onChangeText={(value) => setAcquiredQuantity(value.replace(/[^0-9]/g, ''))}
-                                      onSubmitEditing={() => adicionarQuantidadeAdquirida(item.name)}
-                                      placeholder="Unidades obtidas"
-                                      placeholderTextColor="#B8B4C6"
-                                      returnKeyType="done"
-                                      style={styles.campoQuantidadeAdquirida}
-                                      value={acquiredQuantity}
-                                    />
-                                  </View>
-                                  {/* soma a quantidade digitada ao estoque do recurso */}
-                                  <Pressable
-                                    accessibilityRole="button"
-                                    disabled={acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0}
-                                    onPress={() => adicionarQuantidadeAdquirida(item.name)}
-                                    style={({ pressed }) => [
-                                      styles.botaoConfirmarAdicao,
-                                      (acquiredQuantity.length === 0 || Number(acquiredQuantity) <= 0) && styles.componenteDesabilitado,
-                                      pressed && styles.botaoPressionado,
-                                    ]}
-                                  >
-                                    {/* Rótulo do botão que confirma a quantidade adquirida. */}
-                                    <Text style={styles.textoConfirmarAdicao}>Adicionar</Text>
-                                  </Pressable>
-                                </View>
-                              )}
+                              {renderFormularioAdicaoEstoque(activityDetails.category, item.name, inventoryResource?.id)}
                             </View>
                           );
                         }}
@@ -1714,7 +1958,6 @@ function ConteudoAplicativo({
                 </SafeAreaView>
               </KeyboardAvoidingView>
             </Modal>
-          </ScrollView>
           {/* Feedback de criação ou cancelamento da atividade. */}
           {feedback !== null && (
             <View style={[styles.popupFeedback, feedback.tipo === 'sucesso' ? styles.popupFeedbackSucesso : styles.popupFeedbackCancelado]}>
@@ -1820,6 +2063,7 @@ function ConteudoAplicativo({
                   onPress={() => abrirModalCategoria('edit')}
                   style={({ pressed }) => [
                     styles.toolbarBotao,
+                    styles.botaoToolbarCategoria,
                     selectedCategory === null && styles.toolbarBotaoDesabilitado,
                     pressed && styles.botaoPressionado,
                   ]}
@@ -1837,6 +2081,7 @@ function ConteudoAplicativo({
                   onPress={excluirCategoria}
                   style={({ pressed }) => [
                     styles.toolbarBotao,
+                    styles.botaoToolbarCategoria,
                     selectedCategory === null && styles.toolbarBotaoDesabilitado,
                     pressed && styles.botaoPressionado,
                   ]}
@@ -2366,6 +2611,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 12,
   },
+  botaoToolbarCategoria: {
+    minHeight: 52,
+    paddingVertical: 14,
+  },
   // ===== Aparência dos botões indisponíveis =====
   toolbarBotaoDesabilitado: {
     backgroundColor: '#24242D',
@@ -2791,12 +3040,49 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   // ===== Estilos da tela de atividades e detalhe =====
+  cabecalhoFixadoAtividades: {
+    paddingHorizontal: 24,
+    paddingTop: 18,
+  },
   cabecalhoAtividades: {
     alignItems: 'flex-end', // opções: flex-start | flex-end | center | stretch | baseline
     flexDirection: 'row',
     justifyContent: 'space-between', // opções: flex-start | flex-end | center | space-between | space-around | space-evenly
-    paddingBottom: 24,
-    paddingTop: 42,
+    paddingBottom: 20,
+    paddingTop: 24,
+  },
+  abasAtividades: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingBottom: 14,
+  },
+  botaoAbaAtividades: {
+    alignItems: 'center',
+    backgroundColor: '#24242D',
+    borderColor: '#514B60',
+    borderRadius: 12,
+    borderWidth: 1,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 68,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+  },
+  botaoAbaAtividadesSelecionado: {
+    backgroundColor: '#3A2D5D',
+    borderColor: '#A78BFA',
+  },
+  textoAbaAtividades: {
+    color: '#B8B4C6',
+    fontSize: 13,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  textoAbaAtividadesSelecionado: {
+    color: '#F5F3FF',
+  },
+  listaVirtualizadaAtividades: {
+    flex: 1,
   },
   tituloAtividades: {
     color: '#F5F3FF',
@@ -2864,6 +3150,22 @@ const styles = StyleSheet.create({
   },
   textoBotaoAcaoConstrucao: {
     color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  botaoExcluirAtividadeDetalhe: {
+    alignItems: 'center',
+    backgroundColor: '#991B1B',
+    borderColor: '#EF4444',
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    marginHorizontal: 20,
+    marginTop: 12,
+    minHeight: 56,
+  },
+  textoBotaoExcluirAtividadeDetalhe: {
+    color: '#FEE2E2',
     fontSize: 16,
     fontWeight: '900',
   },
@@ -2952,6 +3254,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center', // opções: flex-start | flex-end | center | space-between | space-around | space-evenly
     width: 44,
   },
+  botaoAdicionarRecursoLista: {
+    height: 48,
+    marginLeft: 10,
+    width: 48,
+  },
   componenteDesabilitado: {
     opacity: 0.45,
   },
@@ -2993,8 +3300,32 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   listaAtividades: {
+    flexGrow: 1,
     gap: 18,
     marginTop: 24,
+    paddingBottom: 130,
+    paddingHorizontal: 24,
+  },
+  listaRecursosNecessarios: {
+    gap: 8,
+  },
+  categoriaRecursosNecessarios: {
+    borderBottomColor: '#514B60',
+    borderBottomWidth: 1,
+    color: '#A78BFA',
+    fontSize: 17,
+    fontWeight: '900',
+    marginTop: 12,
+    paddingBottom: 9,
+  },
+  linhaRecursoNecessario: {
+    alignItems: 'center',
+    borderBottomColor: '#393544',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    minHeight: 52,
+    paddingHorizontal: 8,
   },
   cartaoAtividade: {
     minHeight: 196,
@@ -3230,9 +3561,9 @@ const styles = StyleSheet.create({
     borderColor: '#5B4A82',
     borderRadius: 8,
     borderWidth: 1,
-    height: 48,
+    height: 56,
     justifyContent: 'center', // opções: flex-start | flex-end | center | space-between | space-around | space-evenly
-    width: 48,
+    width: 56,
   },
   setaPagina: {
     color: '#C4B5FD',
@@ -3261,8 +3592,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
     marginLeft: 8,
+    minHeight: 48,
     paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingVertical: 12,
   },
   linhaRecurso: {
     alignItems: 'center', // opções: flex-start | flex-end | center | stretch | baseline

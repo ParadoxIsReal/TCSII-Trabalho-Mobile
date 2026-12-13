@@ -8,12 +8,14 @@
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-notifications",
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-status-bar"
     ],
     "ios": {
       "supportsTablet": true
     },
     "android": {
+      "package": "com.paradoxisreal.farmhelper",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./recursos-visuais/icone-adaptativo-primeiro-plano.png",
@@ -24,6 +26,12 @@
     },
     "web": {
       "favicon": "./recursos-visuais/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "1b90c048-1cfa-4b27-aed7-3985d25caa64"
+      }
+    },
+    "owner": "ronaldo-oliveira"
   }
 }
