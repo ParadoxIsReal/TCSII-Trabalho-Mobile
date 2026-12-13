@@ -9,7 +9,16 @@
     "plugins": [
       "expo-notifications",
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#33186C",
+          "image": "./recursos-visuais/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ]
     ],
     "ios": {
       "supportsTablet": true
@@ -17,10 +26,8 @@
     "android": {
       "package": "com.paradoxisreal.farmhelper",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./recursos-visuais/icone-adaptativo-primeiro-plano.png",
-        "backgroundImage": "./recursos-visuais/icone-adaptativo-fundo.png",
-        "monochromeImage": "./recursos-visuais/icone-adaptativo-monocromatico.png"
+        "backgroundColor": "#33186C",
+        "foregroundImage": "./recursos-visuais/icone-aplicativo.png"
       },
       "predictiveBackGestureEnabled": false
     },

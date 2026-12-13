@@ -22,7 +22,7 @@ import {
 import {createNavigationContainerRef, NavigationContainer} from '@react-navigation/native';
 import {createNativeStackNavigator, NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
-import {Alert,Animated,AppState,FlatList,KeyboardAvoidingView,Modal,  Platform,Pressable,PanResponder,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {Alert,Animated,AppState,FlatList,Image,KeyboardAvoidingView,Modal,  Platform,Pressable,PanResponder,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 
 // ==================== Navegação e tipos ====================
 // Nomes das quatro áreas acessíveis pela navegação principal.
@@ -1119,6 +1119,23 @@ function ConteudoAplicativo({
                       ))}
                     </View>
                   </View>
+                  <View style={[styles.superficie, styles.exemploCategoriaTutorial]}>
+                    <Text style={styles.rotuloExemploTutorial}>ATALHOS DA TELA INICIAL</Text>
+                    <View style={styles.acoes}>
+                      {acoesTelaInicial.filter((action) => action.screen !== 'tutorials').map((action) => (
+                        <View key={action.screen} style={[styles.cartaoAcao, {minHeight: 76, padding: 10}]}>
+                          <View style={[styles.iconeAcao, {height: 38, marginRight: 10, width: 38}]}>
+                            <Text style={[styles.textoIconeAcao, {fontSize: 20}]}>{action.icon}</Text>
+                          </View>
+                          <View style={styles.conteudoFlexivel}>
+                            <Text style={styles.rotuloAcao}>{action.eyebrow}</Text>
+                            <Text style={[styles.tituloAcao, {fontSize: 13, marginBottom: 0}]}>{action.titulo}</Text>
+                          </View>
+                          <Text style={styles.setaAcao}>{'>'}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
                 </View>
               </View>
 
@@ -1207,6 +1224,45 @@ function ConteudoAplicativo({
                   <Text style={styles.descricaoEtapaTutorial}>
                     Lista de atividades abre por padrão. Os cartões mostram o estado PENDENTE, CONCLUIDA, CONSTRUINDO ou PRONTA; toque num cartão para abrir os detalhes completos. Na aba Recursos necessários, veja os totais por categoria para todas as atividades ainda não iniciadas. Atividades em construção ou prontas para coleta não entram nessa soma. O indicador mostra estoque/necessário e marca ✓ quando a quantidade já basta.
                   </Text>
+                  <View style={[styles.superficie, styles.exemploRecursoTutorial]}>
+                    <View style={styles.abasAtividades}>
+                      <View style={styles.botaoAbaAtividades}>
+                        <Text style={styles.textoAbaAtividades}>Lista de atividades</Text>
+                      </View>
+                      <View style={[styles.botaoAbaAtividades, styles.botaoAbaAtividadesSelecionado]}>
+                        <Text style={[styles.textoAbaAtividades, styles.textoAbaAtividadesSelecionado]}>Recursos necessários</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.rotuloExemploTutorial}>ESTOQUE / NECESSÁRIO - PENDENTES</Text>
+                    <Text style={styles.categoriaRecursosNecessarios}>catg1</Text>
+                    <View style={styles.linhaRecursoNecessario}>
+                      <View style={styles.caixaRecursoAtividade} />
+                      <Text style={styles.nomeRecursoAtividade}>Ferro</Text>
+                      <Text style={styles.quantidadeRecursoAtividade}>8/12</Text>
+                      <View style={styles.botaoAdicionarRecursoDetalhe}>
+                        <Text style={styles.iconeAdicionarRecursoDetalhe}>+</Text>
+                      </View>
+                    </View>
+                    <View style={styles.linhaRecursoNecessario}>
+                      <View style={[styles.caixaRecursoAtividade, styles.caixaRecursoAtividadeCompleta]}>
+                        <Text style={styles.marcaRecursoAtividade}>✓</Text>
+                      </View>
+                      <Text style={[styles.nomeRecursoAtividade, styles.textoConcluidoRiscado]}>Madeira</Text>
+                      <Text style={[styles.quantidadeRecursoAtividade, styles.textoQuantidadeConcluida]}>8/8</Text>
+                      <View style={styles.botaoAdicionarRecursoDetalhe}>
+                        <Text style={styles.iconeAdicionarRecursoDetalhe}>+</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.categoriaRecursosNecessarios}>catg2</Text>
+                    <View style={styles.linhaRecursoNecessario}>
+                      <View style={styles.caixaRecursoAtividade} />
+                      <Text style={styles.nomeRecursoAtividade}>Trigo</Text>
+                      <Text style={styles.quantidadeRecursoAtividade}>5/10</Text>
+                      <View style={styles.botaoAdicionarRecursoDetalhe}>
+                        <Text style={styles.iconeAdicionarRecursoDetalhe}>+</Text>
+                      </View>
+                    </View>
+                  </View>
                 </View>
               </View>
 
@@ -1219,6 +1275,32 @@ function ConteudoAplicativo({
                   <Text style={styles.descricaoEtapaTutorial}>
                     Quando todos os recursos estiverem disponíveis, toque em Confirmar. O estoque é descontado e a construção começa; atividades com duração mostram a contagem regressiva. O app pode pedir permissão para enviar uma notificação; se ela for negada, a construção continua normalmente. Ao terminar, a atividade fica PRONTA. Toque na notificação para abrir os detalhes ou abra o cartão e toque em Coletar. Em construções imediatas, Coletar fica disponível logo após Confirmar.
                   </Text>
+                  <View style={[styles.superficie, styles.exemploAtividadeTutorial]}>
+                    <Text style={styles.rotuloExemploTutorial}>DURANTE A CONSTRUÇÃO</Text>
+                    <View style={styles.cabecalhoCartaoAtividade}>
+                      <View>
+                        <Text style={styles.nomeAtividade}>Construir celeiro</Text>
+                        <Text style={styles.categoriaAtividade}>catg1</Text>
+                      </View>
+                      <View style={[styles.situacaoAtividade, styles.situacaoAtividadeConstruindo]}>
+                        <Text style={[styles.textoSituacaoAtividade, styles.textoSituacaoConstruindo]}>CONSTRUINDO</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.contadorConstrucao}>Tempo restante: 00:12:34</Text>
+                    <Text style={[styles.rotuloExemploTutorial, {marginTop: 16}]}>QUANDO FICAR PRONTA</Text>
+                    <View style={styles.cabecalhoCartaoAtividade}>
+                      <View>
+                        <Text style={styles.nomeAtividade}>Construir celeiro</Text>
+                        <Text style={styles.categoriaAtividade}>catg1</Text>
+                      </View>
+                      <View style={[styles.situacaoAtividade, styles.situacaoAtividadeConcluida]}>
+                        <Text style={[styles.textoSituacaoAtividade, styles.textoSituacaoConcluida]}>PRONTA</Text>
+                      </View>
+                    </View>
+                    <View style={[styles.botaoAcaoConstrucao, {marginHorizontal: 12, marginBottom: 12, marginTop: 10}]}>
+                      <Text style={styles.textoBotaoAcaoConstrucao}>Coletar</Text>
+                    </View>
+                  </View>
                 </View>
               </View>
 
@@ -1231,6 +1313,24 @@ function ConteudoAplicativo({
                   <Text style={styles.descricaoEtapaTutorial}>
                     Para excluir uma atividade, mantenha o dedo pressionado sobre o cartão e confirme; antes de iniciar a construção, também é possível abrir os detalhes e tocar em Excluir atividade. Esse botão some depois de Confirmar, mas o toque longo no cartão continua disponível. Excluir uma atividade não devolve recursos já consumidos e cancela sua notificação pendente.
                   </Text>
+                  <View style={[styles.superficie, styles.exemploAtividadeTutorial]}>
+                    <Text style={styles.rotuloExemploTutorial}>DETALHES DA ATIVIDADE</Text>
+                    <View style={styles.botaoExcluirAtividadeDetalhe}>
+                      <Text style={styles.textoBotaoExcluirAtividadeDetalhe}>Excluir atividade</Text>
+                    </View>
+                    <View style={[styles.modalConfirmacao, {marginTop: 12}]}>
+                      <Text style={styles.tituloModalCadastro}>Excluir atividade?</Text>
+                      <Text style={styles.textoModalConfirmacao}>Esta ação não pode ser desfeita.</Text>
+                      <View style={styles.acoesModalCadastro}>
+                        <View style={styles.botaoModalCadastro}>
+                          <Text style={styles.textoBotaoModal}>Cancelar</Text>
+                        </View>
+                        <View style={[styles.botaoModalCadastro, styles.botaoDestrutivoModal]}>
+                          <Text style={styles.textoBotaoModal}>Excluir</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
                 </View>
               </View>
 
@@ -1243,6 +1343,30 @@ function ConteudoAplicativo({
                   <Text style={styles.descricaoEtapaTutorial}>
                     Os dados ficam salvos no dispositivo. No fim das telas Categorias e recursos e Atividades, com dados locais, Fazer backup pede confirmação e substitui o backup anterior desta instalação no Supabase. Restaurar backup substitui os dados locais após confirmação. Essas operações são manuais e exigem o Supabase configurado. O backup é vinculado a esta instalação, não sincroniza automaticamente e não pode ser recuperado em outro dispositivo.
                   </Text>
+                  <View style={[styles.superficie, styles.exemploAtividadeTutorial]}>
+                    <Text style={styles.rotuloExemploTutorial}>AÇÕES DE BACKUP</Text>
+                    <View style={styles.acoesBackup}>
+                      <View style={styles.botaoBackup}>
+                        <Text style={styles.textoBotaoBackup}>Fazer backup</Text>
+                      </View>
+                      <View style={styles.botaoBackup}>
+                        <Text style={styles.textoBotaoBackup}>Restaurar backup</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.mensagemBackup, {marginTop: 10}]}>Manual - requer o Supabase configurado</Text>
+                    <View style={[styles.modalConfirmacao, {marginTop: 12}]}>
+                      <Text style={styles.tituloModalCadastro}>Restaurar backup?</Text>
+                      <Text style={styles.textoModalConfirmacao}>Os dados locais serão substituídos pelos dados do backup. Esta ação não pode ser desfeita.</Text>
+                      <View style={styles.acoesModalCadastro}>
+                        <View style={styles.botaoModalCadastro}>
+                          <Text style={styles.textoBotaoModal}>Cancelar</Text>
+                        </View>
+                        <View style={[styles.botaoModalCadastro, styles.botaoDestrutivoModal]}>
+                          <Text style={styles.textoBotaoModal}>Restaurar</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
                 </View>
               </View>
             </View>
@@ -1252,175 +1376,6 @@ function ConteudoAplicativo({
               <Text style={styles.iconeDicaTutorial}>i</Text>
               <Text style={styles.textoDicaTutorial}>Categorias: arraste na horizontal ou use as setas. Listas: role na vertical. Cartões de atividade: toque para abrir ou mantenha pressionado para excluir. Confirmar consome os recursos necessários.</Text>
             </View>
-            {/* Modal de demonstração desativado nesta tela; o cadastro real fica em Atividades. */}
-            <Modal
-              animationType="fade"
-              transparent
-              visible={false}
-              onRequestClose={() => fecharModalAtividade()}
-            >
-              {/* evita que o teclado cubra os campos em dispositivos móveis */}
-              <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.espacoFlexivel}>
-                <View style={styles.fundoModal}>
-                  <View style={styles.modalCadastro}>
-                    {/* título do modal */}
-                    <Text style={styles.tituloModalCadastro}>Nova atividade</Text>
-                    <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.conteudoComAlturaLimitada}>
-                      {/* campo para digitar o nome da atividade */}
-                      <TextInput
-                        accessibilityLabel="Nome da atividade, obrigatório"
-                        autoFocus
-                        maxLength={32}
-                        onChangeText={setActivityName}
-                        placeholder="Nome da atividade"
-                        placeholderTextColor="#B8B4C6"
-                        style={styles.campoModalCadastro}
-                        value={activityName}
-                      />
-                      {/* seletor da categoria da atividade */}
-                      <Text style={styles.rotuloCampoModal}>
-                          Categoria<Text style={styles.asteriscoObrigatorio}> *</Text>
-                      </Text>
-                      <Pressable
-                        accessibilityLabel="Categoria, obrigatório"
-                        accessibilityRole="button"
-                        accessibilityState={{ expanded: activityCategoryDropdownOpen }}
-                        onPress={() => setActivityCategoryDropdownOpen((isOpen) => !isOpen)}
-                        style={({ pressed }) => [styles.seletorRecursoModal, styles.seletorAposRotulo, pressed && styles.botaoPressionado]}
-                      >
-                        <Text style={styles.textoSeletorRecursoModal}>{activityCategory || 'Escolha uma categoria'}</Text>
-                        <Text style={styles.setaSeletorRecursoModal}>{activityCategoryDropdownOpen ? '^' : 'v'}</Text>
-                      </Pressable>
-                      {/* lista de categorias aberta pelo seletor acima */}
-                      {activityCategoryDropdownOpen && (
-                        <View style={styles.opcoesRecursoModal}>
-                          {resourceCategoryOptions.map((category) => (
-                            <Pressable
-                              accessibilityLabel="Categoria, obrigatório"
-                              accessibilityRole="button"
-                              key={category}
-                              onPress={() => alterarCategoriaAtividade(category)}
-                              style={({ pressed }) => [styles.opcaoRecursoModal, pressed && styles.botaoPressionado]}
-                            >
-                              <Text style={styles.textoOpcaoRecursoModal}>{category}</Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                      )}
-                      {/* seletor do recurso e quantidade necessária */}
-                      <View style={styles.rotulosEntradaModalAtividade}>
-                        <Text style={[styles.rotuloCampoModal, styles.rotuloSeletorRecurso]}>
-                          Recurso<Text style={styles.asteriscoObrigatorio}> *</Text>
-                        </Text>
-                        <Text style={[styles.rotuloCampoModal, styles.rotuloQuantidadeRecurso]}>
-                          Quantidade<Text style={styles.asteriscoObrigatorio}> *</Text>
-                        </Text>
-                      </View>
-                      <View style={styles.linhaEntradaModalAtividade}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityState={{ expanded: activityResourceDropdownOpen }}
-                          onPress={() => setActivityResourceDropdownOpen((isOpen) => !isOpen)}
-                          style={({ pressed }) => [styles.seletorRecursoModal, styles.seletorRecursoModalAtividade, pressed && styles.botaoPressionado]}
-                        >
-                          <Text style={styles.textoSeletorRecursoModal} numberOfLines={1}>{activityResourceName || 'Escolha o recurso'}</Text>
-                          <Text style={styles.setaSeletorRecursoModal}>{activityResourceDropdownOpen ? '^' : 'v'}</Text>
-                        </Pressable>
-                        <TextInput
-                          accessibilityLabel="Quantidade necessária, obrigatório"
-                          keyboardType="numeric"
-                          maxLength={9}
-                          onChangeText={(value) => setActivityResourceQuantity(value.replace(/[^0-9]/g, ''))}
-                          placeholder="Qtd."
-                          placeholderTextColor="#B8B4C6"
-                          style={styles.quantidadeModalAtividade}
-                          value={activityResourceQuantity}
-                        />
-                      </View>
-                      {/* recursos disponíveis dentro da categoria escolhida */}
-                      {activityResourceDropdownOpen && (
-                        <View style={styles.opcoesRecursoModal}>
-                          <ScrollView
-                            keyboardShouldPersistTaps="handled"
-                            nestedScrollEnabled
-                            showsVerticalScrollIndicator={false}
-                            style={styles.listaOpcoesRecursoModal}
-                          >
-                            {activityResourceOptions.map((resource) => (
-                              <Pressable
-                                accessibilityRole="button"
-                                key={resource.id}
-                                onPress={() => {
-                                  setActivityResourceName(resource.name);
-                                  setActivityResourceDropdownOpen(false);
-                                }}
-                                style={({ pressed }) => [styles.opcaoRecursoModal, pressed && styles.botaoPressionado]}
-                              >
-                                <Text style={styles.textoOpcaoRecursoModal}>{resource.name}</Text>
-                              </Pressable>
-                            ))}
-                          </ScrollView>
-                          {activityResourceOptions.length === 0 && <Text style={styles.mensagemVaziaModalAtividade}>Todos os recursos desta categoria já foram adicionados.</Text>}
-                        </View>
-                      )}
-                      {/* comando para incluir o recurso escolhido na atividade */}
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={activityResourceName.length === 0 || activityResourceQuantity.length === 0}
-                        onPress={adicionarRecursoAtividade}
-                        style={({ pressed }) => [
-                          styles.toolbarBotao,
-                          styles.botaoAdicionarRecursoModalAtividade,
-                          (activityResourceName.length === 0 || activityResourceQuantity.length === 0) && styles.toolbarBotaoDesabilitado,
-                          pressed && styles.botaoPressionado,
-                        ]}
-                      >
-                        <Text style={styles.toolbarIcone}>+</Text>
-                        <Text style={styles.toolbarRotulo}>Adicionar recurso</Text>
-                      </Pressable>
-                      {/* resumo dos recursos adicionados; o X remove um item */}
-                      {selectedActivityResources.length > 0 && (
-                        <View style={styles.listaSelecionadosModalAtividade}>
-                          {selectedActivityResources.map((resource) => (
-                            <View key={resource.name} style={styles.linhaRecurso}>
-                              <Text style={styles.nomeRecurso}>{resource.name}</Text>
-                              <Text style={styles.quantidadeRecurso}>x{resource.required}</Text>
-                              {/* ação para retirar este recurso da atividade */}
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Remover ${resource.name}`}
-                                onPress={() => setSelectedActivityResources((currentResources) => currentResources.filter((item) => item.name !== resource.name))}
-                                style={({ pressed }) => [styles.botaoIconeRecurso, pressed && styles.botaoPressionado]}
-                              >
-                                <Text style={styles.textoBotaoRecurso}>&#10005;</Text>
-                              </Pressable>
-                            </View>
-                          ))}
-                        </View>
-                      )}
-                    </ScrollView>
-                    {/* ações de cancelar ou salvar o cadastro */}
-                    <View style={styles.acoesModalCadastro}>
-                      <Pressable accessibilityRole="button" onPress={() => fecharModalAtividade()} style={({ pressed }) => [styles.botaoModalCadastro, pressed && styles.botaoPressionado]}>
-                        <Text style={styles.textoBotaoModal}>Cancelar</Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59}
-                        onPress={salvarAtividade}
-                        style={({ pressed }) => [
-                          styles.botaoModalCadastro,
-                          (activityName.trim().length === 0 || activityCategory.length === 0 || selectedActivityResources.length === 0 || Number(minutosConstrucao) > 59 || Number(segundosConstrucao) > 59) && styles.toolbarBotaoDesabilitado,
-                          pressed && styles.botaoPressionado,
-                        ]}
-                      >
-                        <Text style={styles.textoBotaoModal}>Salvar</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                </View>
-              </KeyboardAvoidingView>
-            </Modal>
           </ScrollView>
           {/* botão flutuante para voltar à tela inicial */}
           <BotaoFlutuanteInicio navigation={navigation} />
@@ -2433,10 +2388,11 @@ function ConteudoAplicativo({
       <StatusBar style="light" />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.cabecalho}>
-          <View style={styles.marcaLogo}>
-            {/* texto do logo */}
-            <Text style={styles.textoLogo}>FH</Text>
-          </View>
+          <Image
+            source={require('./recursos-visuais/icone-aplicativo.png')}
+            style={styles.logoImagem}
+            resizeMode="contain"
+          />
           {/* Rótulo do produto na tela inicial. */}
           <Text style={styles.rotuloCabecalho}>FARM HELPER</Text>
         </View>
@@ -2656,20 +2612,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
-  marcaLogo: {
-    alignItems: 'center', // opções: flex-start | flex-end | center | stretch | baseline
-    backgroundColor: '#8B5CF6',
+  logoImagem: {
     borderRadius: 14,
     height: 48,
-    justifyContent: 'center', // opções: flex-start | flex-end | center | space-between | space-around | space-evenly
-    transform: [{ rotate: '-6deg' }],
     width: 48,
-  },
-  textoLogo: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 1,
   },
   rotuloCabecalho: {
     color: '#A7A3B8',
@@ -2968,12 +2914,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '900',
-  },
-  descricaoPosAtividadeTutorial: {
-    color: '#B8B4C6',
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 8,
   },
   linhaRecursoAtividadeTutorial: {
     alignItems: 'center', // opções: flex-start | flex-end | center | stretch | baseline
