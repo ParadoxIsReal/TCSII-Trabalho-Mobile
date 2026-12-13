@@ -181,7 +181,6 @@ export default function Aplicativo() {
 
     referenciaNavegacao.navigate('tracking', {idAtividade: idAtividadePendente});
     // Limpa o identificador para permitir abrir novamente a mesma atividade por notificação.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIdAtividadePendente(null);
   }, [navegacaoPronta, idAtividadePendente]);
 
@@ -452,7 +451,6 @@ function ConteudoAplicativo({
     const atividade = activities.find((item) => item.id === idAtividade);
     if (atividade !== undefined) {
       // Aplica o destino solicitado pela notificação depois que a rota é montada.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActivityDetails(atividade);
       setExpandedInventoryResourceId(null);
       setAcquiredQuantity('');
@@ -1024,7 +1022,6 @@ function ConteudoAplicativo({
     });
   };
   // Os callbacks estáveis do PanResponder leem refs apenas quando o gesto ocorre.
-  // eslint-disable-next-line react-hooks/refs
   const [categorySwipeResponder] = useState(() => PanResponder.create({
       // Só captura o gesto quando o movimento horizontal supera o vertical e o limiar escolhido.
       onMoveShouldSetPanResponder: (_, gestureState) => (
