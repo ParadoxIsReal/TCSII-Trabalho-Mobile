@@ -1455,7 +1455,9 @@ function ConteudoAplicativo({
                 const activityResources = activity.resources.map((activityResource) => {
                   return {
                     ...activityResource,
-                    current: obterQuantidadeRecursoDisponivel(activity.category, activityResource.name),
+                    current: activity.terminaConstrucaoEm !== undefined
+                      ? activityResource.required
+                      : obterQuantidadeRecursoDisponivel(activity.category, activityResource.name),
                   };
                 });
                 const completedCount = activityResources.filter((resource) => resource.current >= resource.required).length;
@@ -1834,8 +1836,12 @@ function ConteudoAplicativo({
                             && resource.name === item.name
                           ));
                           const availableQuantity = obterQuantidadeRecursoDisponivel(activityDetails.category, item.name);
+                          const quantidadeExibida = activityDetails.terminaConstrucaoEm !== undefined
+                            ? item.required
+                            : availableQuantity;
                           // O progresso compara o estoque atual com a meta salva na atividade.
-                          const isComplete = availableQuantity >= item.required;
+                          const isComplete = activityDetails.terminaConstrucaoEm !== undefined
+                            || availableQuantity >= item.required;
 
                           return (
                             <View style={styles.linhaDetalheAtividade}>
@@ -1844,7 +1850,7 @@ function ConteudoAplicativo({
                                   <Text style={styles.nomeRecursoDetalheAtividade}>{item.name}</Text>
                                   {/* formato: quantidade disponível / quantidade necessária */}
                                   <Text style={[styles.quantidadeRecursoDetalheAtividade, isComplete && styles.textoQuantidadeConcluida]}>
-                                    {availableQuantity}/{item.required}
+                                    {quantidadeExibida}/{item.required}
                                   </Text>
                                 </View>
                                 {/* botão + abre o campo para informar unidades recém-adquiridas */}
